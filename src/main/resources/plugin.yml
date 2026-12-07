@@ -1,0 +1,8 @@
+name: NaWarpy
+version: 3.9
+main: com.github.krzmaciek.nawarpy.NaWarpy
+api-version: 1.16
+commands:
+  wtp:
+    description: Wtp to komenda ułatwiająca teleportacje do warpów graczy.
+depend: [helper]
