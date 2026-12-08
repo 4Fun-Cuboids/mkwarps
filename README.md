@@ -40,4 +40,4 @@ make server  # sets up and starts a local Paper 26.3 dev server
 
 ## License
 
-[Apache 2.0](LICENSE)
+[GNU GPL v3.0](LICENSE)
