@@ -34,7 +34,7 @@ Place the block to register your warp, then right-click the block (or right-clic
 Requires Java 25.
 
 ```bash
-make build   # builds build/libs/MkWarps-1.0.0.jar
+make build   # builds build/libs/MkWarps-1.1.0.jar
 make server  # sets up and starts a local Paper 26.3 dev server
 ```
 
