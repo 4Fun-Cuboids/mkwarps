@@ -12,18 +12,27 @@ import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.minimessage.MiniMessage
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder
+import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Bukkit
 import org.bukkit.Location
 import org.bukkit.Material
+import org.bukkit.Particle
 import org.bukkit.World
+import org.bukkit.block.Block
+import org.bukkit.command.CommandSender
 import org.bukkit.configuration.ConfigurationSection
+import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Player
 import org.bukkit.plugin.java.JavaPlugin
+import java.io.File
+import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import kotlin.math.cos
+import kotlin.math.sin
 
 private val MINI_MESSAGE: MiniMessage = MiniMessage.miniMessage()
 private val LEGACY_AMPERSAND: LegacyComponentSerializer =
@@ -31,6 +40,17 @@ private val LEGACY_AMPERSAND: LegacyComponentSerializer =
 private val PLAIN_SERIALIZER: PlainTextComponentSerializer = PlainTextComponentSerializer.plainText()
 
 internal val DEFAULT_SYMBOL_CHECK: (Material) -> Boolean = { it.isItem && !it.isAir }
+
+data class WarpBlockPos(
+    val worldName: String,
+    val x: Int,
+    val y: Int,
+    val z: Int,
+) {
+    companion object {
+        fun from(block: Block): WarpBlockPos = WarpBlockPos(block.world.name, block.x, block.y, block.z)
+    }
+}
 
 data class WarpLocation(
     val worldName: String,
@@ -64,6 +84,7 @@ data class PlayerWarp(
     var symbol: Material,
     var location: WarpLocation,
     val ownerId: UUID,
+    val blockPos: WarpBlockPos? = null,
 ) {
     val plainName: String
         get() = stripColorCodes(name)
@@ -88,7 +109,17 @@ internal fun stripColorCodes(text: String): String =
 internal fun parseLegacy(text: String): Component =
     LEGACY_AMPERSAND.deserialize(text).decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)
 
-internal fun mm(text: String): Component = MINI_MESSAGE.deserialize(text)
+internal fun renderTemplate(
+    template: String,
+    prefix: String = "",
+    vararg placeholders: Pair<String, String>,
+): Component {
+    val resolvers = TagResolver.builder().resolver(Placeholder.parsed("prefix", prefix))
+    for ((name, value) in placeholders) {
+        resolvers.resolver(Placeholder.unparsed(name, value))
+    }
+    return MINI_MESSAGE.deserialize(template, resolvers.build())
+}
 
 internal fun sanitizeSymbol(
     material: Material?,
@@ -121,11 +152,22 @@ internal fun validateWarpName(
 internal fun validateWarpDescription(raw: String): Boolean =
     stripColorCodes(raw.trim()).trim().length in 3..40
 
-internal fun nextDefaultWarpName(ownerName: String, existing: Collection<PlayerWarp>): String {
+internal fun nextDefaultWarpName(
+    ownerName: String,
+    existing: Collection<PlayerWarp>,
+    baseTemplate: String = "Warp gracza <player>",
+    numberedTemplate: String = "Warp gracza <player> <number>",
+): String {
     val taken = existing.mapTo(HashSet(existing.size)) { it.plainName.trim().lowercase(Locale.ROOT) }
-    var index = 1
+    val base = baseTemplate.replace("<player>", ownerName).trim()
+    if (base.lowercase(Locale.ROOT) !in taken) return base
+
+    var index = 2
     while (true) {
-        val candidate = "Warp gracza $ownerName #$index"
+        val candidate = numberedTemplate
+            .replace("<player>", ownerName)
+            .replace("<number>", index.toString())
+            .trim()
         if (candidate.lowercase(Locale.ROOT) !in taken) return candidate
         index++
     }
@@ -184,7 +226,12 @@ internal fun loadWarpsFromConfig(
             yaw = loc.getDouble("yaw", 0.0).toFloat(),
             pitch = loc.getDouble("pitch", 0.0).toFloat(),
         )
-        loaded.add(PlayerWarp(id, name, description, symbol, warpLoc, ownerId))
+        val blockPos = entry.getConfigurationSection("block")?.let { blockSec ->
+            val blockWorld = blockSec.getString("world")?.takeIf { it.isNotBlank() } ?: return@let null
+            if (!blockSec.isInt("x") || !blockSec.isInt("y") || !blockSec.isInt("z")) return@let null
+            WarpBlockPos(blockWorld, blockSec.getInt("x"), blockSec.getInt("y"), blockSec.getInt("z"))
+        }
+        loaded.add(PlayerWarp(id, name, description, symbol, warpLoc, ownerId, blockPos))
     }
     return loaded
 }
@@ -206,6 +253,33 @@ internal fun saveWarpsToConfig(config: ConfigurationSection, warps: List<PlayerW
         loc.set("z", warp.location.z)
         loc.set("yaw", warp.location.yaw.toDouble())
         loc.set("pitch", warp.location.pitch.toDouble())
+
+        warp.blockPos?.let { pos ->
+            val blockSec = section.createSection("block")
+            blockSec.set("world", pos.worldName)
+            blockSec.set("x", pos.x)
+            blockSec.set("y", pos.y)
+            blockSec.set("z", pos.z)
+        }
+    }
+}
+
+internal fun buildHelpLines(
+    messages: ConfigurationSection,
+    version: String,
+    isAdmin: Boolean,
+): List<Component> = buildList {
+    val prefix = messages.getString("prefix") ?: ""
+    add(renderTemplate(messages.getString("help-header") ?: "help-header", prefix, "version" to version))
+    val divider = messages.getString("help-divider")
+    if (!divider.isNullOrEmpty()) {
+        add(renderTemplate(divider, prefix))
+    }
+    add(renderTemplate(messages.getString("help-pwarp") ?: "help-pwarp", prefix))
+    add(renderTemplate(messages.getString("help-wtp") ?: "help-wtp", prefix))
+    add(renderTemplate(messages.getString("help-craft-tip") ?: "help-craft-tip", prefix))
+    if (isAdmin) {
+        add(renderTemplate(messages.getString("help-admin") ?: "help-admin", prefix))
     }
 }
 
@@ -220,13 +294,22 @@ private fun ConfigurationSection.isNumeric(key: String): Boolean = isDouble(key)
 class MkWarpsPlugin : JavaPlugin() {
 
     val warps = ArrayList<PlayerWarp>()
+    private val warpsByBlock = HashMap<WarpBlockPos, PlayerWarp>()
+    private lateinit var messages: YamlConfiguration
+
+    lateinit var warpBlock: WarpBlock
+        private set
 
     override fun onEnable() {
         saveDefaultConfig()
+        loadMessages()
+
         warps.clear()
-        warps.addAll(loadWarpsFromConfig(config))
+        warpsByBlock.clear()
+        loadWarpsFromConfig(config).forEach(::addWarp)
 
         server.pluginManager.registerEvents(MenuListener(), this)
+        warpBlock = WarpBlock(this).apply { register() }
 
         lifecycleManager.registerEventHandler(LifecycleEvents.COMMANDS) { event ->
             registerCommands(event.registrar())
@@ -239,6 +322,53 @@ class MkWarpsPlugin : JavaPlugin() {
         saveWarps()
     }
 
+    private fun loadMessages() {
+        val file = File(dataFolder, "messages.yml")
+        if (!file.exists()) {
+            saveResource("messages.yml", false)
+        }
+
+        messages = YamlConfiguration.loadConfiguration(file)
+        try {
+            getResource("messages.yml")?.use { stream ->
+                stream.bufferedReader(Charsets.UTF_8).use { reader ->
+                    messages.setDefaults(YamlConfiguration.loadConfiguration(reader))
+                }
+            }
+        } catch (e: IOException) {
+            logger.warning("Nie udało się wczytać domyślnego messages.yml: ${e.message}")
+        }
+    }
+
+    fun rawMessage(key: String): String = messages.getString(key) ?: key
+
+    fun renderMessage(key: String, vararg placeholders: Pair<String, String>): Component {
+        val template = messages.getString(key) ?: key
+        val prefix = messages.getString("prefix") ?: ""
+        return renderTemplate(template, prefix, *placeholders)
+    }
+
+    fun sendMessage(sender: CommandSender, key: String, vararg placeholders: Pair<String, String>) {
+        sender.sendMessage(renderMessage(key, *placeholders))
+    }
+
+    fun addWarp(warp: PlayerWarp) {
+        warps.add(warp)
+        warp.blockPos?.let { warpsByBlock[it] = warp }
+    }
+
+    fun removeWarp(warp: PlayerWarp): Boolean {
+        val removed = warps.remove(warp)
+        if (removed) {
+            warp.blockPos?.let { pos ->
+                if (warpsByBlock[pos] === warp) warpsByBlock.remove(pos)
+            }
+        }
+        return removed
+    }
+
+    fun findWarpAt(block: Block): PlayerWarp? = warpsByBlock[WarpBlockPos.from(block)]
+
     fun saveWarps() {
         saveWarpsToConfig(config, warps)
         saveConfig()
@@ -246,11 +376,11 @@ class MkWarpsPlugin : JavaPlugin() {
 
     fun warpPlayer(player: Player, warp: PlayerWarp) {
         if (warp.location.toBukkitLocation() == null) {
-            player.sendMessage(mm("<red>Świat tego warpa nie jest załadowany!</red>"))
+            sendMessage(player, "world-not-loaded")
             return
         }
 
-        player.sendMessage(mm("<yellow>Rozpoczynam teleportację (poczekaj 5 sekund bez poruszania się)</yellow>"))
+        sendMessage(player, "teleport-start")
         val start = player.location.clone()
 
         server.scheduler.runTaskLater(
@@ -263,32 +393,48 @@ class MkWarpsPlugin : JavaPlugin() {
                     current.y != start.y ||
                     current.z != start.z
                 if (moved) {
-                    player.sendMessage(mm("<red>Poruszyłeś(aś) się</red>"))
+                    sendMessage(player, "teleport-cancelled")
                     return@Runnable
                 }
 
                 val destination = warp.location.toBukkitLocation()
                 if (destination == null) {
-                    player.sendMessage(mm("<red>Świat tego warpa nie jest załadowany!</red>"))
+                    sendMessage(player, "world-not-loaded")
                     return@Runnable
                 }
 
                 player.teleportAsync(destination).thenAccept { success ->
                     if (!success) return@thenAccept
-                    val notify = Runnable {
-                        if (player.isOnline) {
-                            player.sendMessage(mm("<yellow>Przeteleportowano</yellow>"))
-                        }
+                    val arrive = Runnable {
+                        if (!player.isOnline) return@Runnable
+                        sendMessage(player, "teleport-done")
+                        spawnArrivalParticles(destination)
                     }
                     if (Bukkit.isPrimaryThread()) {
-                        notify.run()
+                        arrive.run()
                     } else {
-                        server.scheduler.runTask(this, notify)
+                        server.scheduler.runTask(this, arrive)
                     }
                 }
             },
             100L,
         )
+    }
+
+    private fun spawnArrivalParticles(destination: Location) {
+        val world = destination.world ?: return
+        world.spawnParticle(Particle.PORTAL, destination.clone().add(0.0, 0.9, 0.0), 35, 0.35, 0.55, 0.35, 0.15)
+        world.spawnParticle(Particle.REVERSE_PORTAL, destination.clone().add(0.0, 0.6, 0.0), 20, 0.25, 0.35, 0.25, 0.05)
+
+        val ringPoints = 12
+        val radius = 0.75
+        val ringY = destination.y + 0.15
+        for (i in 0 until ringPoints) {
+            val angle = (2.0 * Math.PI * i) / ringPoints
+            val px = destination.x + cos(angle) * radius
+            val pz = destination.z + sin(angle) * radius
+            world.spawnParticle(Particle.END_ROD, px, ringY, pz, 1, 0.0, 0.02, 0.0, 0.0)
+        }
     }
 
     private fun registerCommands(registrar: Commands) {
@@ -297,7 +443,7 @@ class MkWarpsPlugin : JavaPlugin() {
                 .executes { ctx ->
                     val player = ctx.source.sender as? Player
                     if (player == null) {
-                        ctx.source.sender.sendMessage(mm("<red>Komendy może użyć tylko gracz!</red>"))
+                        sendMessage(ctx.source.sender, "only-players")
                     } else {
                         WarpGui(this, player).open()
                     }
@@ -318,9 +464,9 @@ class MkWarpsPlugin : JavaPlugin() {
                 .executes { ctx ->
                     val sender = ctx.source.sender
                     if (sender !is Player) {
-                        sender.sendMessage(mm("<red>Komendy może użyć tylko gracz!</red>"))
+                        sendMessage(sender, "only-players")
                     } else {
-                        sender.sendMessage(mm("<gray>Poprawne użycie: <white>/wtp \\<nazwa_warpa></white></gray>"))
+                        sendMessage(sender, "wtp-usage")
                     }
                     Command.SINGLE_SUCCESS
                 }
@@ -347,8 +493,7 @@ class MkWarpsPlugin : JavaPlugin() {
 
     private fun handleHelp(context: CommandContext<CommandSourceStack>): Int {
         val sender = context.source.sender
-        val lines = buildHelpLines(pluginMeta.version, sender.hasPermission("mkwarps.admin"))
-        lines.forEach(sender::sendMessage)
+        buildHelpLines(messages, pluginMeta.version, sender.hasPermission("mkwarps.admin")).forEach(sender::sendMessage)
         return Command.SINGLE_SUCCESS
     }
 
@@ -369,48 +514,16 @@ class MkWarpsPlugin : JavaPlugin() {
     private fun handleWtp(context: CommandContext<CommandSourceStack>): Int {
         val player = context.source.sender as? Player
         if (player == null) {
-            context.source.sender.sendMessage(mm("<red>Komendy może użyć tylko gracz!</red>"))
+            sendMessage(context.source.sender, "only-players")
             return Command.SINGLE_SUCCESS
         }
         val query = StringArgumentType.getString(context, "warp")
         val found = findWarpByName(warps, query)
         if (found == null) {
-            player.sendMessage(mm("<red>Nie znaleziono takiego warpa!</red>"))
+            sendMessage(player, "warp-not-found")
             return Command.SINGLE_SUCCESS
         }
         warpPlayer(player, found)
         return Command.SINGLE_SUCCESS
-    }
-}
-
-internal fun buildHelpLines(version: String, isAdmin: Boolean): List<Component> = buildList {
-    add(
-        MINI_MESSAGE.deserialize(
-            "<aqua>Warpy</aqua> <dark_gray>|</dark_gray> <gradient:#38bdf8:#34d399>MkWarps</gradient> <dark_gray>v<version></dark_gray>",
-            Placeholder.unparsed("version", version),
-        ),
-    )
-    add(mm("<dark_gray><strikethrough>                                                </strikethrough></dark_gray>"))
-    add(
-        mm(
-            " <hover:show_text:'<gray>Kliknij, aby otworzyć menu warpów</gray><newline><dark_gray>LPM — teleport · PPM — edycja</dark_gray>'><click:run_command:'/pwarp'><aqua>/pwarp</aqua></click></hover> <dark_gray>–</dark_gray> <gray>otwórz menu warpów graczy</gray>",
-        ),
-    )
-    add(
-        mm(
-            " <hover:show_text:'<gray>Kliknij, aby wpisać komendę</gray><newline><dark_gray>Aliasy: /przenies, /ptp, /tl · 5 s bez ruchu</dark_gray>'><click:suggest_command:'/wtp '><aqua>/wtp <white>\\<nazwa></white></aqua></click></hover> <dark_gray>–</dark_gray> <gray>teleportuj się do warpa</gray>",
-        ),
-    )
-    add(
-        mm(
-            " <hover:show_text:'<white>Nowy warp:</white><newline><gray>Koszt: 2 bloki szmaragdu (zwrot przy usunięciu)</gray><newline><gray>Nazwa: 3–16 znaków · Opis: 3–40 znaków</gray><newline><dark_gray>Obsługuje kody kolorów &</dark_gray>'><green>Tworzenie warpa</green></hover> <dark_gray>–</dark_gray> <gray>w <white>/pwarp</white> (2 bloki szmaragdu)</gray>",
-        ),
-    )
-    if (isAdmin) {
-        add(
-            mm(
-                " <hover:show_text:'<gray>Kliknij PPM na dowolny warp w /pwarp</gray><newline><dark_gray>Wymaga uprawnienia mkwarps.admin</dark_gray>'><gold>🔒</gold> <aqua>Tryb admina</aqua></hover> <dark_gray>–</dark_gray> <gray>edycja i usuwanie cudzych warpów</gray>",
-            ),
-        )
     }
 }

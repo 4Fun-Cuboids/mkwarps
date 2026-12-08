@@ -23,7 +23,6 @@ import org.bukkit.event.inventory.InventoryDragEvent
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemStack
-import java.util.UUID
 import kotlin.math.floor
 
 private val HIDDEN_ICON_TOOLTIPS: TooltipDisplay by lazy {
@@ -94,7 +93,7 @@ class WarpGui(
     plugin: MkWarpsPlugin,
     player: Player,
     initialState: WarpListState = WarpListState(),
-) : PluginMenu(plugin, player, 6, mm("<dark_aqua>Warpy graczy</dark_aqua>")) {
+) : PluginMenu(plugin, player, 6, plugin.renderMessage("gui-title")) {
 
     private var onlyOwn = initialState.onlyOwn
     private var searchTerm = initialState.searchTerm
@@ -134,23 +133,20 @@ class WarpGui(
             SLOT_FILTER,
             menuItem(
                 Material.HOPPER,
-                mm(if (onlyOwn) "<aqua>Filtr: <white>tylko Twoje</white></aqua>" else "<gray>Filtr: <white>wszystkie</white></gray>"),
-                listOf(
-                    Component.empty(),
-                    mm("<dark_gray>▸ <gray>LPM</gray> przełącz filtr</dark_gray>"),
-                ),
+                plugin.renderMessage(if (onlyOwn) "gui-filter-own" else "gui-filter-all"),
+                listOf(Component.empty(), plugin.renderMessage("gui-filter-lore")),
                 glint = onlyOwn,
             ),
         )
         inventory.setItem(
-            SLOT_ADD,
+            SLOT_RECIPE,
             menuItem(
-                Material.EMERALD,
-                mm("<green>Dodaj nowy warp</green>"),
+                Material.CRAFTING_TABLE,
+                plugin.renderMessage("gui-recipe-btn-name"),
                 listOf(
-                    mm("<gray>Koszt: <white>2 bloki szmaragdu</white></gray>"),
+                    plugin.renderMessage("gui-recipe-btn-lore"),
                     Component.empty(),
-                    mm("<dark_gray>▸ <gray>LPM</gray> utwórz w tym miejscu</dark_gray>"),
+                    plugin.renderMessage("gui-recipe-btn-hint"),
                 ),
             ),
         )
@@ -158,15 +154,13 @@ class WarpGui(
             SLOT_PREV,
             menuItem(
                 Material.ARROW,
-                mm(if (page > 0) "<aqua>← Poprzednia strona</aqua>" else "<dark_gray>← Poprzednia strona</dark_gray>"),
+                plugin.renderMessage(if (page > 0) "gui-prev-name" else "gui-prev-disabled"),
                 listOf(
-                    mm(
-                        if (page > 0) {
-                            "<dark_gray>▸ <gray>LPM</gray> strona $page z $totalPages</dark_gray>"
-                        } else {
-                            "<dark_gray>Pierwsza strona</dark_gray>"
-                        },
-                    ),
+                    if (page > 0) {
+                        plugin.renderMessage("gui-prev-lore", "page" to page.toString(), "total" to totalPages.toString())
+                    } else {
+                        plugin.renderMessage("gui-prev-first")
+                    },
                 ),
             ),
         )
@@ -174,41 +168,35 @@ class WarpGui(
             SLOT_PAGE_INFO,
             menuItem(
                 Material.BOOK,
-                mm("<aqua>Strona <white>${page + 1}</white><dark_gray>/</dark_gray><white>$totalPages</white></aqua>"),
-                listOf(mm("<gray>Warpów: <white>${paged.totalMatches}</white></gray>")),
+                plugin.renderMessage("gui-page-name", "page" to (page + 1).toString(), "total" to totalPages.toString()),
+                listOf(plugin.renderMessage("gui-page-count", "count" to paged.totalMatches.toString())),
             ),
         )
         inventory.setItem(
             SLOT_NEXT,
             menuItem(
                 Material.ARROW,
-                mm(if (page + 1 < totalPages) "<aqua>Następna strona →</aqua>" else "<dark_gray>Następna strona →</dark_gray>"),
+                plugin.renderMessage(if (page + 1 < totalPages) "gui-next-name" else "gui-next-disabled"),
                 listOf(
-                    mm(
-                        if (page + 1 < totalPages) {
-                            "<dark_gray>▸ <gray>LPM</gray> strona ${page + 2} z $totalPages</dark_gray>"
-                        } else {
-                            "<dark_gray>Ostatnia strona</dark_gray>"
-                        },
-                    ),
+                    if (page + 1 < totalPages) {
+                        plugin.renderMessage("gui-next-lore", "page" to (page + 2).toString(), "total" to totalPages.toString())
+                    } else {
+                        plugin.renderMessage("gui-next-last")
+                    },
                 ),
             ),
         )
-        val termComponent = if (searchTerm != null) {
-            Component.text(searchTerm!!, NamedTextColor.WHITE)
-        } else {
-            Component.text("brak", NamedTextColor.DARK_GRAY)
-        }
+        val termDisplay = searchTerm ?: plugin.rawMessage("gui-search-none")
         inventory.setItem(
             SLOT_SEARCH,
             menuItem(
                 Material.SPYGLASS,
-                mm("<aqua>Wyszukaj</aqua>"),
+                plugin.renderMessage("gui-search-name"),
                 listOf(
-                    Component.text("Hasło: ", NamedTextColor.GRAY).append(termComponent),
+                    plugin.renderMessage("gui-search-label", "term" to termDisplay),
                     Component.empty(),
-                    mm("<dark_gray>▸ <gray>LPM</gray> wpisz hasło</dark_gray>"),
-                    mm("<dark_gray>▸ <gray>PPM</gray> wyczyść</dark_gray>"),
+                    plugin.renderMessage("gui-search-lpm"),
+                    plugin.renderMessage("gui-search-ppm"),
                 ),
                 glint = searchTerm != null,
             ),
@@ -217,8 +205,8 @@ class WarpGui(
             SLOT_CLOSE,
             menuItem(
                 Material.BARRIER,
-                mm("<red>Zamknij</red>"),
-                listOf(mm("<dark_gray>▸ <gray>LPM</gray> opuść menu</dark_gray>")),
+                plugin.renderMessage("gui-close-name"),
+                listOf(plugin.renderMessage("gui-close-lore")),
             ),
         )
     }
@@ -237,7 +225,12 @@ class WarpGui(
                 page = 0
                 redraw()
             }
-            SLOT_ADD -> if (click.isLeftClick) createWarp()
+            SLOT_RECIPE -> if (click.isLeftClick) {
+                val state = currentState()
+                plugin.server.scheduler.runTask(plugin, Runnable {
+                    if (player.isOnline) WarpRecipeGui(plugin, player, state).open()
+                })
+            }
             SLOT_PREV -> if (click.isLeftClick && page > 0) {
                 page--
                 redraw()
@@ -260,7 +253,7 @@ class WarpGui(
 
     private fun handleWarpClick(warp: PlayerWarp, click: ClickType) {
         if (plugin.warps.none { it.id == warp.id }) {
-            player.sendMessage(mm("<red>Ten warp został już usunięty</red>"))
+            plugin.sendMessage(player, "warp-deleted-elsewhere")
             redraw()
             return
         }
@@ -279,34 +272,13 @@ class WarpGui(
         }
     }
 
-    private fun createWarp() {
-        val cost = ItemStack.of(Material.EMERALD_BLOCK)
-        if (!player.inventory.containsAtLeast(cost, 2)) {
-            player.sendMessage(Component.text("Do założenia warpa potrzeba 2 bloków emeraldów"))
-            return
-        }
-        player.inventory.removeItem(ItemStack.of(Material.EMERALD_BLOCK, 2))
-
-        val newWarp = PlayerWarp(
-            id = UUID.randomUUID(),
-            name = nextDefaultWarpName(player.name, plugin.warps),
-            description = "Zmień opis w menu edycji!",
-            symbol = sanitizeSymbol(player.inventory.itemInMainHand.type),
-            location = WarpLocation.from(player.location),
-            ownerId = player.uniqueId,
-        )
-        plugin.warps.add(newWarp)
-        redraw()
-        player.sendMessage(mm("<green>Utworzono nowy warp, kliknij na niego prawym by edytować.</green>"))
-    }
-
     private fun openSearchDialog() {
         val savedState = currentState()
         openTextDialog(
             plugin = plugin,
             player = player,
-            title = mm("<aqua>Wyszukaj warp</aqua>"),
-            label = mm("<gray>Podaj hasło wyszukiwania:</gray>"),
+            title = plugin.renderMessage("dialog-search-title"),
+            label = plugin.renderMessage("dialog-search-label"),
             initial = searchTerm ?: "",
             maxLength = 32,
             onSave = { input ->
@@ -322,21 +294,21 @@ class WarpGui(
     private fun buildEmptyItem(): ItemStack = when {
         searchTerm != null -> menuItem(
             Material.SPYGLASS,
-            mm("<gray>Brak pasujących warpów</gray>"),
+            plugin.renderMessage("gui-empty-search-title"),
             listOf(
-                Component.text("Brak wyników dla: \"${searchTerm!!}\"", NamedTextColor.DARK_GRAY),
-                mm("<dark_gray>Kliknij PPM na wyszukiwarkę, aby wyczyścić</dark_gray>"),
+                plugin.renderMessage("gui-empty-search-lore", "term" to searchTerm!!),
+                plugin.renderMessage("gui-empty-search-hint"),
             ),
         )
         onlyOwn -> menuItem(
             Material.COMPASS,
-            mm("<gray>Nie masz jeszcze warpów</gray>"),
-            listOf(mm("<dark_gray>Użyj przycisku poniżej, aby utworzyć warp</dark_gray>")),
+            plugin.renderMessage("gui-empty-own-title"),
+            listOf(plugin.renderMessage("gui-empty-hint")),
         )
         else -> menuItem(
             Material.COMPASS,
-            mm("<gray>Brak warpów graczy</gray>"),
-            listOf(mm("<dark_gray>Użyj przycisku poniżej, aby utworzyć pierwszy warp</dark_gray>")),
+            plugin.renderMessage("gui-empty-all-title"),
+            listOf(plugin.renderMessage("gui-empty-hint")),
         )
     }
 
@@ -345,15 +317,15 @@ class WarpGui(
         lore.add(parseLegacy(warp.description).colorIfAbsent(NamedTextColor.GRAY))
         lore.add(Component.empty())
         if (warp.ownerId == player.uniqueId) {
-            lore.add(mm("<green>Twój warp</green>"))
-            lore.add(mm("<dark_gray>▸ <aqua>LPM</aqua> teleportuj</dark_gray>"))
-            lore.add(mm("<dark_gray>▸ <gray>PPM</gray> edytuj</dark_gray>"))
+            lore.add(plugin.renderMessage("gui-owner-self"))
+            lore.add(plugin.renderMessage("gui-click-tp"))
+            lore.add(plugin.renderMessage("gui-click-edit"))
         } else {
             val ownerName = Bukkit.getOfflinePlayer(warp.ownerId).name ?: "?"
-            lore.add(Component.text("Gracza ", NamedTextColor.GRAY).append(Component.text(ownerName, NamedTextColor.WHITE)))
-            lore.add(mm("<dark_gray>▸ <aqua>LPM</aqua> teleportuj</dark_gray>"))
+            lore.add(plugin.renderMessage("gui-owner-other", "owner" to ownerName))
+            lore.add(plugin.renderMessage("gui-click-tp"))
             if (player.hasPermission("mkwarps.admin")) {
-                lore.add(mm("<dark_gray>▸ <gold>PPM</gold> edytuj (admin)</dark_gray>"))
+                lore.add(plugin.renderMessage("gui-click-edit-admin"))
             }
         }
         return menuItem(sanitizeSymbol(warp.symbol), parseLegacy(warp.name), lore)
@@ -365,7 +337,7 @@ class WarpGui(
         val WARP_SLOTS = listOf(10..16, 19..25, 28..34).flatten()
         const val SLOT_EMPTY = 22
         const val SLOT_FILTER = 46
-        const val SLOT_ADD = 47
+        const val SLOT_RECIPE = 47
         const val SLOT_PREV = 48
         const val SLOT_PAGE_INFO = 49
         const val SLOT_NEXT = 50
@@ -374,12 +346,106 @@ class WarpGui(
     }
 }
 
+class WarpRecipeGui(
+    plugin: MkWarpsPlugin,
+    player: Player,
+    private val returnState: WarpListState,
+) : PluginMenu(plugin, player, 5, plugin.renderMessage("gui-recipe-title")) {
+
+    override fun redraw() {
+        inventory.clear()
+
+        val borderPane = fillerItem(Material.GRAY_STAINED_GLASS_PANE)
+        for (slot in 0..35) {
+            inventory.setItem(slot, borderPane)
+        }
+        val footerPane = fillerItem(Material.BLACK_STAINED_GLASS_PANE)
+        for (slot in FOOTER_SLOTS) {
+            inventory.setItem(slot, footerPane)
+        }
+
+        val grid = listOf(
+            10 to Material.BLAZE_POWDER,
+            11 to Material.ENDER_PEARL,
+            12 to Material.BLAZE_POWDER,
+            19 to Material.EMERALD_BLOCK,
+            20 to Material.ENDER_PEARL,
+            21 to Material.EMERALD_BLOCK,
+            28 to Material.BLAZE_POWDER,
+            29 to Material.ENDER_PEARL,
+            30 to Material.BLAZE_POWDER,
+        )
+        for ((slot, material) in grid) {
+            inventory.setItem(slot, ItemStack.of(material))
+        }
+
+        inventory.setItem(
+            SLOT_TABLE,
+            menuItem(
+                Material.CRAFTING_TABLE,
+                plugin.renderMessage("gui-recipe-table-name"),
+                listOf(plugin.renderMessage("gui-recipe-table-lore")),
+            ),
+        )
+        inventory.setItem(SLOT_RESULT, plugin.warpBlock.createWarpBlockItem())
+
+        inventory.setItem(
+            SLOT_BACK,
+            menuItem(
+                Material.ARROW,
+                plugin.renderMessage("gui-back-name"),
+                listOf(plugin.renderMessage("gui-back-lore")),
+            ),
+        )
+        inventory.setItem(
+            SLOT_TIP,
+            menuItem(
+                Material.BOOK,
+                plugin.renderMessage("gui-recipe-tip-name"),
+                listOf(
+                    plugin.renderMessage("gui-recipe-tip-1"),
+                    plugin.renderMessage("gui-recipe-tip-2"),
+                    plugin.renderMessage("gui-recipe-tip-3"),
+                ),
+            ),
+        )
+        inventory.setItem(
+            SLOT_CLOSE,
+            menuItem(
+                Material.BARRIER,
+                plugin.renderMessage("gui-close-name"),
+                listOf(plugin.renderMessage("gui-close-lore")),
+            ),
+        )
+    }
+
+    override fun handleClick(slot: Int, click: ClickType) {
+        when (slot) {
+            SLOT_BACK -> if (click.isLeftClick) {
+                plugin.server.scheduler.runTask(plugin, Runnable {
+                    if (player.isOnline) WarpGui(plugin, player, returnState).open()
+                })
+            }
+            SLOT_CLOSE -> if (click.isLeftClick) player.closeInventory()
+        }
+    }
+
+    private companion object {
+        val FOOTER_SLOTS = listOf(36, 38, 39, 41, 42, 44)
+        const val SLOT_TABLE = 23
+        const val SLOT_RESULT = 25
+        const val SLOT_BACK = 37
+        const val SLOT_TIP = 40
+        const val SLOT_CLOSE = 43
+    }
+}
+
 class WarpEditGui(
     plugin: MkWarpsPlugin,
     player: Player,
     private val warp: PlayerWarp,
-    private val returnState: WarpListState,
-) : PluginMenu(plugin, player, 3, mm("<dark_aqua>Edycja warpa</dark_aqua>")) {
+    private val returnState: WarpListState?,
+) : PluginMenu(plugin, player, 3, plugin.renderMessage("gui-edit-title")) {
 
     override fun redraw() {
         inventory.clear()
@@ -410,36 +476,11 @@ class WarpEditGui(
             SLOT_NAME,
             menuItem(
                 Material.NAME_TAG,
-                mm("<aqua>Nazwa warpa</aqua>"),
+                plugin.renderMessage("gui-edit-name-title"),
                 listOf(
                     parseLegacy(warp.name),
                     Component.empty(),
-                    mm("<dark_gray>▸ <gray>LPM</gray> zmień nazwę</dark_gray>"),
-                ),
-            ),
-        )
-        inventory.setItem(
-            SLOT_SYMBOL,
-            menuItem(
-                sanitizeSymbol(warp.symbol),
-                mm("<aqua>Symbol warpa</aqua>"),
-                listOf(
-                    Component.text(warp.symbol.name, NamedTextColor.GRAY),
-                    Component.empty(),
-                    mm("<dark_gray>▸ <gray>LPM</gray> wpisz materiał</dark_gray>"),
-                    mm("<dark_gray>▸ <gray>PPM</gray> użyj przedmiotu w ręce</dark_gray>"),
-                ),
-            ),
-        )
-        inventory.setItem(
-            SLOT_LOCATION,
-            menuItem(
-                Material.COMPASS,
-                mm("<aqua>Lokalizacja</aqua>"),
-                listOf(
-                    locLine,
-                    Component.empty(),
-                    mm("<dark_gray>▸ <gray>LPM</gray> ustaw na obecną pozycję</dark_gray>"),
+                    plugin.renderMessage("gui-edit-name-hint"),
                 ),
             ),
         )
@@ -447,39 +488,52 @@ class WarpEditGui(
             SLOT_DESCRIPTION,
             menuItem(
                 Material.WRITABLE_BOOK,
-                mm("<aqua>Opis warpa</aqua>"),
+                plugin.renderMessage("gui-edit-desc-title"),
                 listOf(
                     parseLegacy(warp.description),
                     Component.empty(),
-                    mm("<dark_gray>▸ <gray>LPM</gray> zmień opis</dark_gray>"),
+                    plugin.renderMessage("gui-edit-desc-hint"),
+                ),
+            ),
+        )
+        inventory.setItem(
+            SLOT_SYMBOL,
+            menuItem(
+                sanitizeSymbol(warp.symbol),
+                plugin.renderMessage("gui-edit-symbol-title"),
+                listOf(
+                    Component.text(warp.symbol.name, NamedTextColor.GRAY),
+                    Component.empty(),
+                    plugin.renderMessage("gui-edit-symbol-lpm"),
+                    plugin.renderMessage("gui-edit-symbol-ppm"),
                 ),
             ),
         )
         val deleteLore = buildList {
             if (warp.ownerId == player.uniqueId) {
-                add(mm("<gray>Zwraca <white>2 bloki szmaragdu</white></gray>"))
+                add(plugin.renderMessage("gui-edit-delete-refund"))
             }
             add(Component.empty())
-            add(mm("<dark_gray>▸ <red>LPM</red> usuń na stałe</dark_gray>"))
+            add(plugin.renderMessage("gui-edit-delete-hint"))
         }
         inventory.setItem(
             SLOT_DELETE,
-            menuItem(Material.REDSTONE_BLOCK, mm("<red>Usuń warp</red>"), deleteLore),
+            menuItem(Material.REDSTONE_BLOCK, plugin.renderMessage("gui-edit-delete-title"), deleteLore),
         )
         inventory.setItem(
             SLOT_BACK,
             menuItem(
                 Material.ARROW,
-                mm("<aqua>← Powrót</aqua>"),
-                listOf(mm("<dark_gray>▸ <gray>LPM</gray> wróć do listy</dark_gray>")),
+                plugin.renderMessage("gui-back-name"),
+                listOf(plugin.renderMessage("gui-back-lore")),
             ),
         )
         inventory.setItem(
             SLOT_CLOSE,
             menuItem(
                 Material.BARRIER,
-                mm("<red>Zamknij</red>"),
-                listOf(mm("<dark_gray>▸ <gray>LPM</gray> opuść menu</dark_gray>")),
+                plugin.renderMessage("gui-close-name"),
+                listOf(plugin.renderMessage("gui-close-lore")),
             ),
         )
     }
@@ -504,7 +558,6 @@ class WarpEditGui(
                 click.isLeftClick -> openSymbolDialog(current)
                 click.isRightClick -> setSymbolFromHand(current)
             }
-            SLOT_LOCATION -> if (click.isLeftClick) updateLocation(current)
             SLOT_DELETE -> if (click.isLeftClick) deleteWarp(current)
         }
     }
@@ -512,7 +565,7 @@ class WarpEditGui(
     private fun requireEditableWarp(): PlayerWarp? {
         val current = plugin.warps.firstOrNull { it.id == warp.id }
         if (current == null) {
-            player.sendMessage(mm("<red>Ten warp został już usunięty</red>"))
+            plugin.sendMessage(player, "warp-deleted-elsewhere")
             openListNextTick()
             return null
         }
@@ -527,23 +580,20 @@ class WarpEditGui(
         openTextDialog(
             plugin = plugin,
             player = player,
-            title = mm("<aqua>Nazwa warpa</aqua>"),
-            label = mm("<gray>Podaj nową nazwę warpa:</gray>"),
+            title = plugin.renderMessage("dialog-name-title"),
+            label = plugin.renderMessage("dialog-name-label"),
             initial = current.name,
             maxLength = 64,
             onSave = { input ->
                 val live = requireEditableWarp() ?: return@openTextDialog
                 val trimmed = input.trim()
                 when (validateWarpName(trimmed, plugin.warps, live.id)) {
-                    NameValidation.INVALID_LENGTH -> player.sendMessage(
-                        mm("<red>Nazwa ma nieprawidłową długość, dozwolona ma od 3 do 16 znaków</red>"),
-                    )
-                    NameValidation.DUPLICATE -> player.sendMessage(
-                        mm("<red>Istnieje już warp o tej nazwie</red>"),
-                    )
+                    NameValidation.INVALID_LENGTH -> plugin.sendMessage(player, "warp-name-length")
+                    NameValidation.DUPLICATE -> plugin.sendMessage(player, "warp-name-taken")
                     NameValidation.VALID -> {
                         live.name = trimmed
-                        player.sendMessage(mm("<green>Ustawiono nową nazwę warpa</green>"))
+                        plugin.saveWarps()
+                        plugin.sendMessage(player, "warp-name-updated", "warp" to live.plainName)
                     }
                 }
                 WarpEditGui(plugin, player, live, returnState).open()
@@ -558,18 +608,19 @@ class WarpEditGui(
         openTextDialog(
             plugin = plugin,
             player = player,
-            title = mm("<aqua>Opis warpa</aqua>"),
-            label = mm("<gray>Podaj nowy opis warpa:</gray>"),
+            title = plugin.renderMessage("dialog-desc-title"),
+            label = plugin.renderMessage("dialog-desc-label"),
             initial = current.description,
             maxLength = 128,
             onSave = { input ->
                 val live = requireEditableWarp() ?: return@openTextDialog
                 val trimmed = input.trim()
                 if (!validateWarpDescription(trimmed)) {
-                    player.sendMessage(mm("<red>Opis ma nieprawidłową długość, dozwolona ma od 3 do 40 znaków</red>"))
+                    plugin.sendMessage(player, "warp-description-length")
                 } else {
                     live.description = trimmed
-                    player.sendMessage(mm("<green>Ustawiono nowy opis warpa!</green>"))
+                    plugin.saveWarps()
+                    plugin.sendMessage(player, "warp-description-updated")
                 }
                 WarpEditGui(plugin, player, live, returnState).open()
             },
@@ -583,18 +634,19 @@ class WarpEditGui(
         openTextDialog(
             plugin = plugin,
             player = player,
-            title = mm("<aqua>Symbol warpa</aqua>"),
-            label = mm("<gray>Podaj symbol warpa (np. DIAMOND, COMPASS):</gray>"),
+            title = plugin.renderMessage("dialog-symbol-title"),
+            label = plugin.renderMessage("dialog-symbol-label"),
             initial = current.symbol.name,
             maxLength = 64,
             onSave = { input ->
                 val live = requireEditableWarp() ?: return@openTextDialog
                 val parsed = parseSymbol(input)
                 if (parsed == null) {
-                    player.sendMessage(Component.text("Nie znaleziono symbolu o nazwie ${input.trim()}", NamedTextColor.RED))
+                    plugin.sendMessage(player, "warp-symbol-invalid", "input" to input.trim())
                 } else {
                     live.symbol = parsed
-                    player.sendMessage(mm("<green>Ustawiono nowy symbol warpa</green>"))
+                    plugin.saveWarps()
+                    plugin.sendMessage(player, "warp-symbol-updated", "symbol" to parsed.name)
                 }
                 WarpEditGui(plugin, player, live, returnState).open()
             },
@@ -608,47 +660,62 @@ class WarpEditGui(
         val hand = player.inventory.itemInMainHand.type
         if (!DEFAULT_SYMBOL_CHECK(hand)) return
         current.symbol = hand
+        plugin.saveWarps()
         redraw()
-        player.sendMessage(mm("<green>Ustawiono nowy symbol warpa</green>"))
-    }
-
-    private fun updateLocation(current: PlayerWarp) {
-        current.location = WarpLocation.from(player.location)
-        redraw()
-        player.sendMessage(mm("<green>Ustawiono nową lokalizację warpa</green>"))
+        plugin.sendMessage(player, "warp-symbol-updated", "symbol" to hand.name)
     }
 
     private fun deleteWarp(current: PlayerWarp) {
-        if (!plugin.warps.remove(current)) {
-            player.sendMessage(mm("<red>Ten warp został już usunięty</red>"))
+        if (!plugin.removeWarp(current)) {
+            plugin.sendMessage(player, "warp-deleted-elsewhere")
             openListNextTick()
             return
         }
+        plugin.saveWarps()
+
+        current.blockPos?.let { pos ->
+            plugin.server.getWorld(pos.worldName)?.let { world ->
+                world.getChunkAtAsync(pos.x shr 4, pos.z shr 4, false).thenAccept { chunk ->
+                    if (chunk == null) return@thenAccept
+                    val clearBlock = Runnable {
+                        val b = world.getBlockAt(pos.x, pos.y, pos.z)
+                        if (b.type == WarpBlock.BLOCK_MATERIAL) {
+                            b.type = Material.AIR
+                        }
+                    }
+                    if (Bukkit.isPrimaryThread()) {
+                        clearBlock.run()
+                    } else {
+                        plugin.server.scheduler.runTask(plugin, clearBlock)
+                    }
+                }
+            }
+        }
+
         if (current.ownerId == player.uniqueId) {
-            val refund = ItemStack.of(Material.EMERALD_BLOCK, 2)
+            val refund = plugin.warpBlock.createWarpBlockItem()
             player.inventory.addItem(refund).values.forEach { overflow ->
                 player.world.dropItemNaturally(player.location, overflow)
             }
         }
-        player.sendMessage(mm("<green>Usunięto warpa</green>"))
+        plugin.sendMessage(player, "warp-deleted", "warp" to current.plainName)
         openListNextTick()
     }
 
     private fun openListNextTick() {
         plugin.server.scheduler.runTask(plugin, Runnable {
-            if (player.isOnline) WarpGui(plugin, player, returnState).open()
+            if (player.isOnline) WarpGui(plugin, player, returnState ?: WarpListState()).open()
         })
     }
 
     private companion object {
-        val BORDER_SLOTS = listOf(0..3, 5..8, listOf(10, 12, 14, 16)).flatten()
+        val BORDER_SLOTS = listOf(0..3, 5..8, listOf(9, 11, 13, 15, 17)).flatten()
         val FOOTER_SLOTS = listOf(18, 20, 21, 22, 23, 24, 26)
         const val SLOT_PREVIEW = 4
-        const val SLOT_NAME = 9
-        const val SLOT_SYMBOL = 11
-        const val SLOT_LOCATION = 13
-        const val SLOT_DESCRIPTION = 15
-        const val SLOT_DELETE = 17
+        const val SLOT_NAME = 10
+        const val SLOT_DESCRIPTION = 12
+        const val SLOT_SYMBOL = 14
+        const val SLOT_DELETE = 16
         const val SLOT_BACK = 19
         const val SLOT_CLOSE = 25
     }
@@ -665,7 +732,7 @@ private fun openTextDialog(
     onCancel: () -> Unit,
 ) {
     val oneShot = ClickCallback.Options.builder().uses(1).build()
-    val saveButton = ActionButton.builder(mm("<green>Zapisz</green>"))
+    val saveButton = ActionButton.builder(plugin.renderMessage("dialog-save"))
         .width(120)
         .action(
             DialogAction.customClick(
@@ -679,7 +746,7 @@ private fun openTextDialog(
             ),
         )
         .build()
-    val cancelButton = ActionButton.builder(mm("<red>Anuluj</red>"))
+    val cancelButton = ActionButton.builder(plugin.renderMessage("dialog-cancel"))
         .width(120)
         .action(
             DialogAction.customClick(

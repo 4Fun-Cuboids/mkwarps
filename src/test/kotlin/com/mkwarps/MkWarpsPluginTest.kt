@@ -1,5 +1,10 @@
 package com.mkwarps
 
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.event.ClickEvent
+import net.kyori.adventure.text.format.NamedTextColor
+import net.kyori.adventure.text.format.TextDecoration
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Material
 import org.bukkit.configuration.file.YamlConfiguration
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -48,15 +53,22 @@ class MkWarpsPluginTest {
     }
 
     @Test
-    fun nextDefaultWarpNameSkipsTakenNumbers() {
+    fun nextDefaultWarpNameUsesBaseFirstAndNumbersCollisions() {
         val owner = UUID.randomUUID()
         val loc = WarpLocation("world", 0.0, 64.0, 0.0)
-        val warps = listOf(
-            PlayerWarp(UUID.randomUUID(), "&aWarp gracza Maciek #1", "d", Material.COMPASS, loc, owner),
-            PlayerWarp(UUID.randomUUID(), "warp gracza maciek #2", "d", Material.COMPASS, loc, owner),
+
+        assertEquals("Warp gracza Maciek", nextDefaultWarpName("Maciek", emptyList()))
+        assertEquals(
+            "Maciek's warp",
+            nextDefaultWarpName("Maciek", emptyList(), "<player>'s warp", "<player>'s warp <number>"),
         )
-        assertEquals("Warp gracza Maciek #3", nextDefaultWarpName("Maciek", warps))
-        assertEquals("Warp gracza Ania #1", nextDefaultWarpName("Ania", warps))
+
+        val warps = listOf(
+            PlayerWarp(UUID.randomUUID(), "&aWarp gracza Maciek", "d", Material.LODESTONE, loc, owner),
+            PlayerWarp(UUID.randomUUID(), "warp gracza maciek 2", "d", Material.LODESTONE, loc, owner),
+        )
+        assertEquals("Warp gracza Maciek 3", nextDefaultWarpName("Maciek", warps))
+        assertEquals("Warp gracza Ania", nextDefaultWarpName("Ania", warps))
     }
 
     @Test
@@ -120,7 +132,7 @@ class MkWarpsPluginTest {
     }
 
     @Test
-    fun configRoundTripsDotsColorsOrientationAndLegacyNaWarpyFormat() {
+    fun configRoundTripsBlockPosDotsColorsAndLegacyFormat() {
         val yaml = YamlConfiguration()
         val id = UUID.randomUUID()
         val ownerId = UUID.randomUUID()
@@ -128,9 +140,10 @@ class MkWarpsPluginTest {
             id = id,
             name = "&bSklep.v2 Żółć",
             description = "&7Tanio &ai szybko!",
-            symbol = Material.EMERALD,
-            location = WarpLocation("world_nether", 123.5, 64.25, -45.75, 90.5f, -15.25f),
+            symbol = Material.LODESTONE,
+            location = WarpLocation("world_nether", 123.5, 65.0, -45.5, 90.5f, 0f),
             ownerId = ownerId,
+            blockPos = WarpBlockPos("world_nether", 123, 64, -46),
         )
 
         saveWarpsToConfig(yaml, listOf(warp))
@@ -154,62 +167,69 @@ class MkWarpsPluginTest {
         assertEquals("Baza", loadedLegacy.name)
         assertEquals(Material.DIAMOND_BLOCK, loadedLegacy.symbol)
         assertEquals(-20.0, loadedLegacy.location.z)
+        assertNull(loadedLegacy.blockPos)
     }
 
     @Test
-    fun helpLinesRenderInteractiveComponentsAndRespectAdminPermission() {
-        val plain = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+    fun messagesAndHelpLinesRenderPolishTranslationsAndPermissions() {
+        val stream = checkNotNull(javaClass.classLoader.getResourceAsStream("messages.yml"))
+        val yaml = stream.bufferedReader(Charsets.UTF_8).use { YamlConfiguration.loadConfiguration(it) }
+        val plain = PlainTextComponentSerializer.plainText()
 
-        fun hasClickEvent(c: net.kyori.adventure.text.Component): Boolean =
-            c.clickEvent() != null || c.children().any(::hasClickEvent)
-
-        fun firstClickEvent(c: net.kyori.adventure.text.Component): net.kyori.adventure.text.event.ClickEvent<*>? =
+        fun firstClickEvent(c: Component): ClickEvent<*>? =
             c.clickEvent() ?: c.children().firstNotNullOfOrNull(::firstClickEvent)
 
-        fun collectHovers(c: net.kyori.adventure.text.Component): List<String> {
-            val here = (c.hoverEvent()?.value() as? net.kyori.adventure.text.Component)
-                ?.let { listOf(plain.serialize(it)) } ?: emptyList()
+        fun collectHovers(c: Component): List<String> {
+            val here = (c.hoverEvent()?.value() as? Component)?.let { listOf(plain.serialize(it)) } ?: emptyList()
             return here + c.children().flatMap(::collectHovers)
         }
 
         fun hasDarkGrayStrikethrough(
-            c: net.kyori.adventure.text.Component,
+            c: Component,
             inheritedDarkGray: Boolean = false,
             inheritedStrike: Boolean = false,
         ): Boolean {
-            val darkGray = c.color()?.let { it == net.kyori.adventure.text.format.NamedTextColor.DARK_GRAY }
-                ?: inheritedDarkGray
-            val strike = when (c.decoration(net.kyori.adventure.text.format.TextDecoration.STRIKETHROUGH)) {
-                net.kyori.adventure.text.format.TextDecoration.State.TRUE -> true
-                net.kyori.adventure.text.format.TextDecoration.State.FALSE -> false
-                net.kyori.adventure.text.format.TextDecoration.State.NOT_SET -> inheritedStrike
+            val darkGray = c.color()?.let { it == NamedTextColor.DARK_GRAY } ?: inheritedDarkGray
+            val strike = when (c.decoration(TextDecoration.STRIKETHROUGH)) {
+                TextDecoration.State.TRUE -> true
+                TextDecoration.State.FALSE -> false
+                TextDecoration.State.NOT_SET -> inheritedStrike
             }
             return (darkGray && strike) || c.children().any { hasDarkGrayStrikethrough(it, darkGray, strike) }
         }
 
-        val playerLines = buildHelpLines("1.0.0", isAdmin = false)
+        val blockName = renderTemplate(yaml.getString("warp-block-name")!!, yaml.getString("prefix")!!)
+        assertEquals("Zakrzywiacz czasoprzestrzeni", plain.serialize(blockName))
+        assertEquals("Warp gracza <player>", yaml.getString("default-warp-name"))
+        assertEquals("Warp gracza <player> <number>", yaml.getString("default-warp-name-numbered"))
+
+        val playerLines = buildHelpLines(yaml, "1.0.0", isAdmin = false)
         assertEquals(5, playerLines.size)
         assertEquals("Warpy | MkWarps v1.0.0", plain.serialize(playerLines[0]))
         assertTrue(hasDarkGrayStrikethrough(playerLines[1]))
 
         val pwarpClick = firstClickEvent(playerLines[2])
-        assertEquals(net.kyori.adventure.text.event.ClickEvent.Action.RUN_COMMAND, pwarpClick?.action())
-        assertEquals("/pwarp", (pwarpClick?.payload() as? net.kyori.adventure.text.event.ClickEvent.Payload.Text)?.value())
+        assertEquals(ClickEvent.Action.RUN_COMMAND, pwarpClick?.action())
+        assertEquals("/pwarp", (pwarpClick?.payload() as? ClickEvent.Payload.Text)?.value())
         assertTrue(collectHovers(playerLines[2]).isNotEmpty())
 
         assertTrue(plain.serialize(playerLines[3]).contains("/wtp <nazwa>"))
         val wtpClick = firstClickEvent(playerLines[3])
-        assertEquals(net.kyori.adventure.text.event.ClickEvent.Action.SUGGEST_COMMAND, wtpClick?.action())
-        assertEquals("/wtp ", (wtpClick?.payload() as? net.kyori.adventure.text.event.ClickEvent.Payload.Text)?.value())
+        assertEquals(ClickEvent.Action.SUGGEST_COMMAND, wtpClick?.action())
+        assertEquals("/wtp ", (wtpClick?.payload() as? ClickEvent.Payload.Text)?.value())
         assertTrue(collectHovers(playerLines[3]).joinToString("\n").contains("/przenies"))
 
-        assertFalse(hasClickEvent(playerLines[4]))
-        assertTrue(collectHovers(playerLines[4]).joinToString("\n").contains("2 bloki szmaragdu"))
+        assertTrue(plain.serialize(playerLines[4]).contains("Zakrzywiacz czasoprzestrzeni"))
+        assertTrue(collectHovers(playerLines[4]).joinToString("\n").contains("Szmaragd"))
         assertFalse(playerLines.any { plain.serialize(it).contains("🔒") })
 
-        val adminLines = buildHelpLines("1.0.0", isAdmin = true)
+        val adminLines = buildHelpLines(yaml, "1.0.0", isAdmin = true)
         assertEquals(6, adminLines.size)
         assertTrue(plain.serialize(adminLines[5]).contains("🔒"))
         assertTrue(collectHovers(adminLines[5]).joinToString("\n").contains("mkwarps.admin"))
+
+        val userYaml = YamlConfiguration().apply { setDefaults(yaml) }
+        val fallbackLines = buildHelpLines(userYaml, "1.0.0", isAdmin = false)
+        assertEquals("Warpy | MkWarps v1.0.0", plain.serialize(fallbackLines[0]))
     }
 }
