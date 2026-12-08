@@ -22,10 +22,11 @@ E P E  or  P P P
 B P B      B E B
 ```
 
-Place the block to register your warp, then right-click the block (or right-click it in `/pwarp`) to edit its name, description, icon, or remove it.
+Place the block to register your warp, then right-click the block (or right-click it in `/pwarp`) to edit its name or description, place an item into the empty symbol slot to set its icon (removable anytime and dropped if the block is broken), or delete it. Crouch (Shift) while standing on any warp block to open the `/pwarp` menu.
 
 ## Configuration
 
+- `plugins/MkWarps/config.yml` — warp storage and settings (`name-length.min` / `name-length.max`, default `3..32`).
 - `plugins/MkWarps/messages.yml` — MiniMessage translations (Polish by default).
 
 ## Build & Dev Server

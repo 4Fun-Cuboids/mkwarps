@@ -27,10 +27,17 @@ import org.bukkit.block.Block
 import org.bukkit.command.CommandSender
 import org.bukkit.configuration.ConfigurationSection
 import org.bukkit.configuration.file.YamlConfiguration
+import org.bukkit.entity.BlockDisplay
+import org.bukkit.entity.Display
 import org.bukkit.entity.Player
+import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.java.JavaPlugin
+import org.bukkit.util.Transformation
+import org.joml.Quaternionf
+import org.joml.Vector3f
 import java.io.File
 import java.io.IOException
+import java.util.Base64
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -43,6 +50,10 @@ private val LEGACY_AMPERSAND: LegacyComponentSerializer =
 private val PLAIN_SERIALIZER: PlainTextComponentSerializer = PlainTextComponentSerializer.plainText()
 
 internal val DEFAULT_SYMBOL_CHECK: (Material) -> Boolean = { it.isItem && !it.isAir }
+internal const val DEFAULT_NAME_MIN_LENGTH = 3
+internal const val DEFAULT_NAME_MAX_LENGTH = 32
+internal val DEFAULT_NAME_LENGTH = DEFAULT_NAME_MIN_LENGTH..DEFAULT_NAME_MAX_LENGTH
+private const val MAX_CONFIGURED_NAME_LENGTH = 1024
 
 data class WarpBlockPos(
     val worldName: String,
@@ -88,6 +99,7 @@ data class PlayerWarp(
     var location: WarpLocation,
     val ownerId: UUID,
     val blockPos: WarpBlockPos? = null,
+    var symbolItem: ItemStack? = null,
 ) {
     val plainName: String
         get() = stripColorCodes(name)
@@ -129,22 +141,32 @@ internal fun sanitizeSymbol(
     isValidItem: (Material) -> Boolean = DEFAULT_SYMBOL_CHECK,
 ): Material = if (material != null && isValidItem(material)) material else Material.COMPASS
 
-internal fun parseSymbol(
-    input: String,
-    isValidItem: (Material) -> Boolean = DEFAULT_SYMBOL_CHECK,
-): Material? {
-    val trimmed = input.trim()
-    if (trimmed.isEmpty()) return null
-    return Material.matchMaterial(trimmed)?.takeIf(isValidItem)
+internal fun encodeItemStack(item: ItemStack): String =
+    Base64.getEncoder().encodeToString(item.serializeAsBytes())
+
+internal fun decodeItemStack(encoded: String): ItemStack? = try {
+    val item = ItemStack.deserializeBytes(Base64.getDecoder().decode(encoded))
+    if (item.isEmpty) null else item.asOne()
+} catch (_: IllegalArgumentException) {
+    null
+}
+
+internal fun loadNameLengthRange(config: ConfigurationSection): IntRange {
+    val rawMin = ((config.get("name-length.min") as? Number)?.toInt() ?: DEFAULT_NAME_MIN_LENGTH)
+        .coerceIn(1, MAX_CONFIGURED_NAME_LENGTH)
+    val rawMax = ((config.get("name-length.max") as? Number)?.toInt() ?: DEFAULT_NAME_MAX_LENGTH)
+        .coerceIn(1, MAX_CONFIGURED_NAME_LENGTH)
+    return if (rawMin <= rawMax) rawMin..rawMax else rawMax..rawMin
 }
 
 internal fun validateWarpName(
     raw: String,
     existing: Collection<PlayerWarp>,
     excludeId: UUID? = null,
+    lengthRange: IntRange = DEFAULT_NAME_LENGTH,
 ): NameValidation {
     val plain = stripColorCodes(raw.trim()).trim()
-    if (plain.length !in 3..16) return NameValidation.INVALID_LENGTH
+    if (plain.length !in lengthRange) return NameValidation.INVALID_LENGTH
 
     val duplicate = existing.any { other ->
         other.id != excludeId && other.plainName.trim().equals(plain, ignoreCase = true)
@@ -206,6 +228,7 @@ internal fun findWarpByName(warps: List<PlayerWarp>, query: String): PlayerWarp?
 internal fun loadWarpsFromConfig(
     config: ConfigurationSection,
     isValidItem: (Material) -> Boolean = DEFAULT_SYMBOL_CHECK,
+    decodeItem: (String) -> ItemStack? = ::decodeItemStack,
 ): MutableList<PlayerWarp> {
     val root = config.getConfigurationSection("warps") ?: return ArrayList()
     val loaded = ArrayList<PlayerWarp>()
@@ -220,7 +243,9 @@ internal fun loadWarpsFromConfig(
         val world = loc.getString("world")?.takeIf { it.isNotBlank() } ?: continue
         if (!loc.isNumeric("x") || !loc.isNumeric("y") || !loc.isNumeric("z")) continue
 
-        val symbol = sanitizeSymbol(entry.getString("symbol")?.let(Material::matchMaterial), isValidItem)
+        val symbolItem = entry.getString("symbol-item")?.let(decodeItem)
+        val symbol = symbolItem?.type
+            ?: sanitizeSymbol(entry.getString("symbol")?.let(Material::matchMaterial), isValidItem)
         val warpLoc = WarpLocation(
             worldName = world,
             x = loc.getDouble("x"),
@@ -234,19 +259,26 @@ internal fun loadWarpsFromConfig(
             if (!blockSec.isInt("x") || !blockSec.isInt("y") || !blockSec.isInt("z")) return@let null
             WarpBlockPos(blockWorld, blockSec.getInt("x"), blockSec.getInt("y"), blockSec.getInt("z"))
         }
-        loaded.add(PlayerWarp(id, name, description, symbol, warpLoc, ownerId, blockPos))
+        loaded.add(PlayerWarp(id, name, description, symbol, warpLoc, ownerId, blockPos, symbolItem))
     }
     return loaded
 }
 
-internal fun saveWarpsToConfig(config: ConfigurationSection, warps: List<PlayerWarp>) {
+internal fun saveWarpsToConfig(
+    config: ConfigurationSection,
+    warps: List<PlayerWarp>,
+    encodeItem: (ItemStack) -> String = ::encodeItemStack,
+) {
     config.set("warps", null)
     val root = config.createSection("warps")
     for (warp in warps) {
         val section = root.createSection(warp.id.toString())
         section.set("name", warp.name)
         section.set("description", warp.description)
-        section.set("symbol", warp.symbol.name)
+        section.set("symbol", (warp.symbolItem?.type ?: warp.symbol).name)
+        warp.symbolItem?.let { item ->
+            section.set("symbol-item", encodeItem(item))
+        }
         section.set("owner", warp.ownerId.toString())
 
         val loc = section.createSection("location")
@@ -287,6 +319,13 @@ internal fun buildHelpLines(
     }
 }
 
+internal fun beamTransform(width: Float, height: Float): Transformation = Transformation(
+    Vector3f(-width / 2f, 0f, -width / 2f),
+    Quaternionf(),
+    Vector3f(width, height, width),
+    Quaternionf(),
+)
+
 private fun parseUuid(raw: String): UUID? = try {
     UUID.fromString(raw)
 } catch (_: IllegalArgumentException) {
@@ -299,13 +338,23 @@ class MkWarpsPlugin : JavaPlugin() {
 
     val warps = ArrayList<PlayerWarp>()
     private val warpsByBlock = HashMap<WarpBlockPos, PlayerWarp>()
+    private val activeBeams = HashSet<BlockDisplay>()
     private lateinit var messages: YamlConfiguration
 
     lateinit var warpBlock: WarpBlock
         private set
 
+    var nameLength: IntRange = DEFAULT_NAME_LENGTH
+        private set
+
     override fun onEnable() {
         saveDefaultConfig()
+        val missingNameLength = !config.isSet("name-length.min") || !config.isSet("name-length.max")
+        config.options().copyDefaults(true)
+        if (missingNameLength) {
+            saveConfig()
+        }
+        nameLength = loadNameLengthRange(config)
         loadMessages()
 
         warps.clear()
@@ -323,6 +372,8 @@ class MkWarpsPlugin : JavaPlugin() {
     }
 
     override fun onDisable() {
+        activeBeams.forEach { if (it.isValid) it.remove() }
+        activeBeams.clear()
         saveWarps()
     }
 
@@ -371,7 +422,24 @@ class MkWarpsPlugin : JavaPlugin() {
         return removed
     }
 
-    fun findWarpAt(block: Block): PlayerWarp? = warpsByBlock[WarpBlockPos.from(block)]
+    fun findWarpAt(pos: WarpBlockPos): PlayerWarp? = warpsByBlock[pos]
+
+    fun findWarpAt(block: Block): PlayerWarp? = findWarpAt(WarpBlockPos.from(block))
+
+    fun refreshEditorsFor(warpId: UUID) {
+        for (online in server.onlinePlayers) {
+            val editor = online.openInventory.topInventory.holder as? WarpEditGui ?: continue
+            if (editor.warpId == warpId) editor.redraw()
+        }
+    }
+
+    fun closeEditorsFor(warpId: UUID, except: UUID? = null) {
+        for (online in server.onlinePlayers) {
+            if (online.uniqueId == except) continue
+            val editor = online.openInventory.topInventory.holder as? WarpEditGui ?: continue
+            if (editor.warpId == warpId) online.closeInventory()
+        }
+    }
 
     fun saveWarps() {
         saveWarpsToConfig(config, warps)
@@ -413,6 +481,7 @@ class MkWarpsPlugin : JavaPlugin() {
                         if (!player.isOnline) return@Runnable
                         sendMessage(player, "teleport-done")
                         spawnArrivalParticles(destination)
+                        spawnBeaconBeam(destination, warp.blockPos)
                     }
                     if (Bukkit.isPrimaryThread()) {
                         arrive.run()
@@ -439,6 +508,65 @@ class MkWarpsPlugin : JavaPlugin() {
             val pz = destination.z + sin(angle) * radius
             world.spawnParticle(Particle.END_ROD, px, ringY, pz, 1, 0.0, 0.02, 0.0, 0.0)
         }
+    }
+
+    private fun spawnBeaconBeam(destination: Location, blockPos: WarpBlockPos?) {
+        val world = destination.world ?: return
+        val baseLoc = if (blockPos != null && blockPos.worldName == world.name) {
+            Location(world, blockPos.x + 0.5, blockPos.y + 0.98, blockPos.z + 0.5, 0f, 0f)
+        } else {
+            Location(world, destination.x, destination.y, destination.z, 0f, 0f)
+        }
+
+        val layers = listOf(
+            Material.WHITE_STAINED_GLASS to 0.20f,
+            Material.LIGHT_BLUE_STAINED_GLASS to 0.38f,
+        )
+        val spawned = layers.map { (material, width) ->
+            world.spawn(baseLoc, BlockDisplay::class.java) { display ->
+                display.block = material.createBlockData()
+                display.isPersistent = false
+                display.brightness = Display.Brightness(15, 15)
+                display.viewRange = 2.5f
+                display.shadowRadius = 0f
+                display.transformation = beamTransform(width, 0.1f)
+            }.also { activeBeams.add(it) }
+        }
+
+        server.scheduler.runTaskLater(
+            this,
+            Runnable {
+                spawned.zip(layers).forEach { (display, spec) ->
+                    if (!display.isValid) return@forEach
+                    display.interpolationDelay = 0
+                    display.interpolationDuration = 6
+                    display.transformation = beamTransform(spec.second, 64f)
+                }
+            },
+            1L,
+        )
+        server.scheduler.runTaskLater(
+            this,
+            Runnable {
+                spawned.forEach { display ->
+                    if (!display.isValid) return@forEach
+                    display.interpolationDelay = 0
+                    display.interpolationDuration = 12
+                    display.transformation = beamTransform(0.01f, 64f)
+                }
+            },
+            40L,
+        )
+        server.scheduler.runTaskLater(
+            this,
+            Runnable {
+                spawned.forEach { display ->
+                    if (display.isValid) display.remove()
+                    activeBeams.remove(display)
+                }
+            },
+            53L,
+        )
     }
 
     private fun registerCommands(registrar: Commands) {

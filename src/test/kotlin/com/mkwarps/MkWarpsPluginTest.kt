@@ -37,10 +37,17 @@ class MkWarpsPluginTest {
 
         assertEquals(NameValidation.INVALID_LENGTH, validateWarpName("ab", existing))
         assertEquals(NameValidation.INVALID_LENGTH, validateWarpName("&a&l", existing))
-        assertEquals(NameValidation.INVALID_LENGTH, validateWarpName("a".repeat(17), existing))
+        assertEquals(NameValidation.VALID, validateWarpName("a".repeat(32), existing))
+        assertEquals(NameValidation.VALID, validateWarpName("&a" + "a".repeat(32), existing))
+        assertEquals(NameValidation.INVALID_LENGTH, validateWarpName("a".repeat(33), existing))
         assertEquals(NameValidation.DUPLICATE, validateWarpName("&eSKLEP", existing))
         assertEquals(NameValidation.VALID, validateWarpName("&eSKLEP", existing, id1))
         assertEquals(NameValidation.VALID, validateWarpName("&bNowy Warp!", existing))
+
+        assertEquals(NameValidation.INVALID_LENGTH, validateWarpName("abcd", existing, lengthRange = 5..10))
+        assertEquals(NameValidation.VALID, validateWarpName("abcde", existing, lengthRange = 5..10))
+        assertEquals(NameValidation.VALID, validateWarpName("a".repeat(10), existing, lengthRange = 5..10))
+        assertEquals(NameValidation.INVALID_LENGTH, validateWarpName("a".repeat(11), existing, lengthRange = 5..10))
     }
 
     @Test
@@ -118,38 +125,46 @@ class MkWarpsPluginTest {
     }
 
     @Test
-    fun symbolParsingAndSanitizationHandleInvalidInputs() {
-        assertEquals(Material.DIAMOND, parseSymbol("diamond", testValidSymbol))
-        assertEquals(Material.EMERALD_BLOCK, parseSymbol("minecraft:emerald block", testValidSymbol))
-        assertNull(parseSymbol("air", testValidSymbol))
-        assertNull(parseSymbol("water", testValidSymbol))
-        assertNull(parseSymbol("   ", testValidSymbol))
-        assertNull(parseSymbol("nie_ma_takiego", testValidSymbol))
-
+    fun sanitizeSymbolFallsBackToCompassForInvalidMaterials() {
         assertEquals(Material.COMPASS, sanitizeSymbol(null, testValidSymbol))
         assertEquals(Material.COMPASS, sanitizeSymbol(Material.AIR, testValidSymbol))
         assertEquals(Material.BEACON, sanitizeSymbol(Material.BEACON, testValidSymbol))
     }
 
     @Test
-    fun configRoundTripsBlockPosDotsColorsAndLegacyFormat() {
+    fun configRoundTripsBlockPosSymbolItemDotsColorsAndLegacyFormat() {
+        class StubItem(private val mat: Material) : org.bukkit.inventory.ItemStack() {
+            override fun getType(): Material = mat
+            override fun getAmount(): Int = 1
+            override fun isEmpty(): Boolean = false
+            override fun equals(other: Any?): Boolean = other is StubItem && other.mat == mat
+            override fun hashCode(): Int = mat.hashCode()
+        }
+
         val yaml = YamlConfiguration()
         val id = UUID.randomUUID()
         val ownerId = UUID.randomUUID()
+        val stubSymbol = StubItem(Material.NETHER_STAR)
         val warp = PlayerWarp(
             id = id,
             name = "&bSklep.v2 Żółć",
             description = "&7Tanio &ai szybko!",
-            symbol = Material.LODESTONE,
+            symbol = Material.NETHER_STAR,
             location = WarpLocation("world_nether", 123.5, 65.0, -45.5, 90.5f, 0f),
             ownerId = ownerId,
             blockPos = WarpBlockPos("world_nether", 123, 64, -46),
+            symbolItem = stubSymbol,
         )
 
-        saveWarpsToConfig(yaml, listOf(warp))
-        val reloaded = loadWarpsFromConfig(yaml, testValidSymbol)
+        saveWarpsToConfig(yaml, listOf(warp), encodeItem = { it.type.name })
+        val reloaded = loadWarpsFromConfig(
+            yaml,
+            testValidSymbol,
+            decodeItem = { raw -> Material.matchMaterial(raw)?.let(::StubItem) },
+        )
         assertEquals(1, reloaded.size)
         assertEquals(warp, reloaded.single())
+        assertEquals(stubSymbol, reloaded.single().symbolItem)
 
         val legacy = YamlConfiguration().apply {
             set("warps.Baza.description", "Moja baza")
@@ -168,6 +183,7 @@ class MkWarpsPluginTest {
         assertEquals(Material.DIAMOND_BLOCK, loadedLegacy.symbol)
         assertEquals(-20.0, loadedLegacy.location.z)
         assertNull(loadedLegacy.blockPos)
+        assertNull(loadedLegacy.symbolItem)
     }
 
     @Test
@@ -202,6 +218,16 @@ class MkWarpsPluginTest {
         assertEquals("Zakrzywiacz czasoprzestrzeni", plain.serialize(blockName))
         assertEquals("Warp gracza <player>", yaml.getString("default-warp-name"))
         assertEquals("Warp gracza <player> <number>", yaml.getString("default-warp-name-numbered"))
+        val nameLengthMsg = renderTemplate(
+            yaml.getString("warp-name-length")!!,
+            yaml.getString("prefix")!!,
+            "min" to "3",
+            "max" to "32",
+        )
+        assertEquals(
+            "Warpy | Nazwa ma nieprawidłową długość, dozwolona ma od 3 do 32 znaków.",
+            plain.serialize(nameLengthMsg),
+        )
 
         val playerLines = buildHelpLines(yaml, "1.0.0", isAdmin = false)
         assertEquals(5, playerLines.size)
@@ -237,5 +263,82 @@ class MkWarpsPluginTest {
         val userYaml = YamlConfiguration().apply { setDefaults(yaml) }
         val fallbackLines = buildHelpLines(userYaml, "1.0.0", isAdmin = false)
         assertEquals("Warpy | MkWarps v1.0.0", plain.serialize(fallbackLines[0]))
+    }
+
+    @Test
+    fun nameLengthConfigLoadsDefaultsCustomValuesAndSurvivesWarpSave() {
+        val defaultStream = checkNotNull(javaClass.classLoader.getResourceAsStream("config.yml"))
+        val defaultYaml = defaultStream.bufferedReader(Charsets.UTF_8).use { YamlConfiguration.loadConfiguration(it) }
+        assertEquals(3..32, loadNameLengthRange(defaultYaml))
+
+        assertEquals(3..32, loadNameLengthRange(YamlConfiguration()))
+
+        val customYaml = YamlConfiguration().apply {
+            set("name-length.min", 5)
+            set("name-length.max", 20)
+        }
+        assertEquals(5..20, loadNameLengthRange(customYaml))
+
+        val warp = PlayerWarp(
+            id = UUID.randomUUID(),
+            name = "Domowy",
+            description = "Opis testowy",
+            symbol = Material.COMPASS,
+            location = WarpLocation("world", 0.5, 64.0, 0.5),
+            ownerId = UUID.randomUUID(),
+        )
+        saveWarpsToConfig(customYaml, listOf(warp))
+        assertEquals(5..20, loadNameLengthRange(customYaml))
+
+        val negativeClamped = YamlConfiguration().apply {
+            set("name-length.min", -2)
+            set("name-length.max", 0)
+        }
+        assertEquals(1..1, loadNameLengthRange(negativeClamped))
+
+        val swapped = YamlConfiguration().apply {
+            set("name-length.min", 24)
+            set("name-length.max", 8)
+        }
+        assertEquals(8..24, loadNameLengthRange(swapped))
+
+        val nonNumericMin = YamlConfiguration().apply {
+            set("name-length.min", "bad")
+            set("name-length.max", 48)
+        }
+        assertEquals(3..48, loadNameLengthRange(nonNumericMin))
+    }
+
+    @Test
+    fun beamTransformKeepsColumnCenteredAndScaled() {
+        val core = beamTransform(0.20f, 64f)
+        assertEquals(-0.10f, core.translation.x, 1e-6f)
+        assertEquals(0f, core.translation.y, 1e-6f)
+        assertEquals(-0.10f, core.translation.z, 1e-6f)
+        assertEquals(0.20f, core.scale.x, 1e-6f)
+        assertEquals(64f, core.scale.y, 1e-6f)
+        assertEquals(0.20f, core.scale.z, 1e-6f)
+        assertEquals(0f, core.leftRotation.x, 1e-6f)
+        assertEquals(1f, core.leftRotation.w, 1e-6f)
+
+        val aura = beamTransform(0.38f, 0.1f)
+        assertEquals(-0.19f, aura.translation.x, 1e-6f)
+        assertEquals(0.38f, aura.scale.x, 1e-6f)
+        assertEquals(0.1f, aura.scale.y, 1e-6f)
+    }
+
+    @Test
+    fun standingBlockPosDetectsWarpUnderFeetAndRejectsMidAir() {
+        assertEquals(WarpBlockPos("world", 10, 64, -6), standingBlockPos("world", 10.5, 65.0, -5.2))
+        assertEquals(WarpBlockPos("world", 0, -1, 0), standingBlockPos("world", 0.5, 0.0, 0.5))
+        assertEquals(WarpBlockPos("world", -1, -64, -1), standingBlockPos("world", -0.2, -63.0, -0.8))
+
+        assertEquals(WarpBlockPos("world", 10, 64, 2), standingBlockPos("world", 10.5, 65.0625, 2.5))
+        assertEquals(WarpBlockPos("world", 10, 64, 2), standingBlockPos("world", 10.5, 65.125, 2.5))
+        assertEquals(WarpBlockPos("world", 10, 64, 2), standingBlockPos("world", 10.5, 64.999, 2.5))
+
+        assertNull(standingBlockPos("world", 10.5, 65.2, 2.5))
+        assertNull(standingBlockPos("world", 10.5, 65.5, 2.5))
+        assertNull(standingBlockPos("world", 10.5, 65.8, 2.5))
     }
 }

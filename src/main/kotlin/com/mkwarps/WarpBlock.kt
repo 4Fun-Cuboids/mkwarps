@@ -17,14 +17,24 @@ import org.bukkit.event.block.BlockPistonExtendEvent
 import org.bukkit.event.block.BlockPistonRetractEvent
 import org.bukkit.event.block.BlockPlaceEvent
 import org.bukkit.event.entity.EntityExplodeEvent
+import org.bukkit.event.inventory.InventoryType
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.event.player.PlayerJoinEvent
+import org.bukkit.event.player.PlayerToggleSneakEvent
 import org.bukkit.event.server.ServerLoadEvent
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
 import org.bukkit.inventory.ShapedRecipe
 import org.bukkit.persistence.PersistentDataType
 import java.util.UUID
+import kotlin.math.floor
+
+internal fun standingBlockPos(worldName: String, x: Double, y: Double, z: Double): WarpBlockPos? {
+    val blockY = floor(y - 0.13).toInt()
+    val aboveTop = y - (blockY + 1.0)
+    if (aboveTop < -0.01 || aboveTop > 0.13) return null
+    return WarpBlockPos(worldName, floor(x).toInt(), blockY, floor(z).toInt())
+}
 
 /**
  * Craftable warp block ("Zakrzywiacz czasoprzestrzeni") whose placement creates a warp
@@ -176,6 +186,22 @@ class WarpBlock(private val plugin: MkWarpsPlugin) : Listener {
         }
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onPlayerToggleSneak(event: PlayerToggleSneakEvent) {
+        if (!event.isSneaking) return
+        val player = event.player
+        if (player.isFlying || player.isGliding || player.isInsideVehicle) return
+        if (player.openInventory.type !in IDLE_INVENTORY_TYPES) return
+
+        val loc = player.location
+        val world = loc.world ?: return
+        val pos = standingBlockPos(world.name, loc.x, loc.y, loc.z) ?: return
+        if (plugin.findWarpAt(pos) == null) return
+        if (world.getBlockAt(pos.x, pos.y, pos.z).type != BLOCK_MATERIAL) return
+
+        WarpGui(plugin, player).open()
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onBlockBreak(event: BlockBreakEvent) {
         val block = event.block
@@ -189,9 +215,14 @@ class WarpBlock(private val plugin: MkWarpsPlugin) : Listener {
             return
         }
 
+        plugin.closeEditorsFor(warp.id)
+        val storedSymbol = warp.symbolItem
+        warp.symbolItem = null
+
         plugin.removeWarp(warp)
         plugin.saveWarps()
         event.isDropItems = false
+        storedSymbol?.let { block.world.dropItemNaturally(block.location.toCenterLocation(), it) }
         if (player.gameMode != GameMode.CREATIVE) {
             block.world.dropItemNaturally(block.location.toCenterLocation(), createWarpBlockItem())
         }
@@ -224,5 +255,6 @@ class WarpBlock(private val plugin: MkWarpsPlugin) : Listener {
 
     companion object {
         val BLOCK_MATERIAL = Material.LODESTONE
+        private val IDLE_INVENTORY_TYPES = setOf(InventoryType.CRAFTING, InventoryType.CREATIVE)
     }
 }

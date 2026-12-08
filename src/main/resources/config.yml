@@ -1,0 +1,4 @@
+# Dozwolona długość nazwy warpa (bez kodów kolorów)
+name-length:
+  min: 3
+  max: 32

@@ -23,6 +23,7 @@ import org.bukkit.event.inventory.InventoryDragEvent
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemStack
+import java.util.UUID
 import kotlin.math.floor
 
 private val HIDDEN_ICON_TOOLTIPS: TooltipDisplay by lazy {
@@ -52,6 +53,8 @@ abstract class PluginMenu(
 ) : InventoryHolder {
     private val inv: Inventory = plugin.server.createInventory(this, rows * 9, title)
 
+    open val allowBottomInventory: Boolean = false
+
     override fun getInventory(): Inventory = inv
 
     fun open() {
@@ -61,6 +64,12 @@ abstract class PluginMenu(
 
     abstract fun redraw()
 
+    open fun handleSlotClick(event: InventoryClickEvent) {
+        handleClick(event.rawSlot, event.click)
+    }
+
+    open fun handleBottomShiftClick(event: InventoryClickEvent) {}
+
     abstract fun handleClick(slot: Int, click: ClickType)
 }
 
@@ -69,15 +78,33 @@ class MenuListener : Listener {
     @EventHandler
     fun onInventoryClick(event: InventoryClickEvent) {
         val menu = event.inventory.holder as? PluginMenu ?: return
-        event.isCancelled = true
-        if (event.clickedInventory === event.inventory) {
-            menu.handleClick(event.rawSlot, event.click)
+        val clicked = event.clickedInventory
+        when {
+            clicked === event.inventory -> {
+                event.isCancelled = true
+                menu.handleSlotClick(event)
+            }
+            clicked === event.view.bottomInventory -> {
+                if (!menu.allowBottomInventory || event.click == ClickType.DOUBLE_CLICK) {
+                    event.isCancelled = true
+                    return
+                }
+                if (event.isShiftClick) {
+                    event.isCancelled = true
+                    menu.handleBottomShiftClick(event)
+                }
+            }
+            else -> if (!menu.allowBottomInventory) {
+                event.isCancelled = true
+            }
         }
     }
 
     @EventHandler
     fun onInventoryDrag(event: InventoryDragEvent) {
-        if (event.inventory.holder is PluginMenu) {
+        val menu = event.inventory.holder as? PluginMenu ?: return
+        val topSize = event.view.topInventory.size
+        if (!menu.allowBottomInventory || event.rawSlots.any { it < topSize }) {
             event.isCancelled = true
         }
     }
@@ -280,7 +307,7 @@ class WarpGui(
             title = plugin.renderMessage("dialog-search-title"),
             label = plugin.renderMessage("dialog-search-label"),
             initial = searchTerm ?: "",
-            maxLength = 32,
+            maxLength = maxOf(plugin.nameLength.last, searchTerm?.length ?: 0, 32),
             onSave = { input ->
                 val trimmed = input.trim().takeIf { it.isNotEmpty() }
                 WarpGui(plugin, player, savedState.copy(searchTerm = trimmed, page = 0)).open()
@@ -328,7 +355,7 @@ class WarpGui(
                 lore.add(plugin.renderMessage("gui-click-edit-admin"))
             }
         }
-        return menuItem(sanitizeSymbol(warp.symbol), parseLegacy(warp.name), lore)
+        return warpIconItem(warp, parseLegacy(warp.name), lore)
     }
 
     private companion object {
@@ -445,7 +472,12 @@ class WarpEditGui(
     player: Player,
     private val warp: PlayerWarp,
     private val returnState: WarpListState?,
-) : PluginMenu(plugin, player, 3, plugin.renderMessage("gui-edit-title")) {
+) : PluginMenu(plugin, player, 4, plugin.renderMessage("gui-edit-title")) {
+
+    val warpId: UUID
+        get() = warp.id
+
+    override val allowBottomInventory: Boolean = true
 
     override fun redraw() {
         inventory.clear()
@@ -459,16 +491,26 @@ class WarpEditGui(
             inventory.setItem(slot, footerPane)
         }
 
-        val locLine = locationComponent(warp.location)
         inventory.setItem(
             SLOT_PREVIEW,
-            menuItem(
-                sanitizeSymbol(warp.symbol),
+            warpIconItem(
+                warp,
                 parseLegacy(warp.name),
                 listOf(
                     parseLegacy(warp.description).colorIfAbsent(NamedTextColor.GRAY),
                     Component.empty(),
-                    locLine,
+                    locationComponent(warp.location),
+                ),
+            ),
+        )
+        inventory.setItem(
+            SLOT_SYMBOL_LABEL,
+            menuItem(
+                Material.ITEM_FRAME,
+                plugin.renderMessage("gui-edit-symbol-title"),
+                listOf(
+                    plugin.renderMessage("gui-edit-symbol-lore"),
+                    plugin.renderMessage("gui-edit-symbol-take"),
                 ),
             ),
         )
@@ -484,6 +526,7 @@ class WarpEditGui(
                 ),
             ),
         )
+        inventory.setItem(SLOT_SYMBOL, warp.symbolItem?.clone())
         inventory.setItem(
             SLOT_DESCRIPTION,
             menuItem(
@@ -496,22 +539,12 @@ class WarpEditGui(
                 ),
             ),
         )
-        inventory.setItem(
-            SLOT_SYMBOL,
-            menuItem(
-                sanitizeSymbol(warp.symbol),
-                plugin.renderMessage("gui-edit-symbol-title"),
-                listOf(
-                    Component.text(warp.symbol.name, NamedTextColor.GRAY),
-                    Component.empty(),
-                    plugin.renderMessage("gui-edit-symbol-lpm"),
-                    plugin.renderMessage("gui-edit-symbol-ppm"),
-                ),
-            ),
-        )
         val deleteLore = buildList {
             if (warp.ownerId == player.uniqueId) {
                 add(plugin.renderMessage("gui-edit-delete-refund"))
+            }
+            if (warp.symbolItem != null) {
+                add(plugin.renderMessage("gui-edit-delete-refund-symbol"))
             }
             add(Component.empty())
             add(plugin.renderMessage("gui-edit-delete-hint"))
@@ -538,6 +571,31 @@ class WarpEditGui(
         )
     }
 
+    override fun handleSlotClick(event: InventoryClickEvent) {
+        if (event.rawSlot == SLOT_SYMBOL) {
+            handleSymbolSlotClick(event)
+            return
+        }
+        handleClick(event.rawSlot, event.click)
+    }
+
+    override fun handleBottomShiftClick(event: InventoryClickEvent) {
+        val live = requireEditableWarp() ?: return
+        if (live.symbolItem != null) return
+        val clicked = event.currentItem ?: return
+        if (clicked.isEmpty) return
+
+        live.symbolItem = clicked.asOne()
+        live.symbol = live.symbolItem!!.type
+        if (clicked.amount <= 1) {
+            event.currentItem = null
+        } else {
+            clicked.amount -= 1
+        }
+        plugin.saveWarps()
+        plugin.refreshEditorsFor(live.id)
+    }
+
     override fun handleClick(slot: Int, click: ClickType) {
         when (slot) {
             SLOT_BACK -> if (click.isLeftClick) {
@@ -554,11 +612,86 @@ class WarpEditGui(
         when (slot) {
             SLOT_NAME -> if (click.isLeftClick) openNameDialog(current)
             SLOT_DESCRIPTION -> if (click.isLeftClick) openDescriptionDialog(current)
-            SLOT_SYMBOL -> when {
-                click.isLeftClick -> openSymbolDialog(current)
-                click.isRightClick -> setSymbolFromHand(current)
-            }
             SLOT_DELETE -> if (click.isLeftClick) deleteWarp(current)
+        }
+    }
+
+    private fun handleSymbolSlotClick(event: InventoryClickEvent) {
+        val live = requireEditableWarp() ?: return
+        val stored = live.symbolItem
+        var mutated = false
+
+        when (event.click) {
+            ClickType.SHIFT_LEFT, ClickType.SHIFT_RIGHT -> {
+                if (stored != null && player.inventory.addItem(stored.clone()).isEmpty()) {
+                    live.symbolItem = null
+                    live.symbol = WarpBlock.BLOCK_MATERIAL
+                    mutated = true
+                }
+            }
+            ClickType.LEFT, ClickType.RIGHT -> {
+                val cursor = event.view.cursor
+                if (stored == null && !cursor.isEmpty) {
+                    live.symbolItem = cursor.asOne()
+                    live.symbol = live.symbolItem!!.type
+                    if (cursor.amount <= 1) {
+                        event.view.setCursor(ItemStack.empty())
+                    } else {
+                        cursor.amount -= 1
+                        event.view.setCursor(cursor)
+                    }
+                    mutated = true
+                } else if (stored != null && cursor.isEmpty) {
+                    event.view.setCursor(stored.clone())
+                    live.symbolItem = null
+                    live.symbol = WarpBlock.BLOCK_MATERIAL
+                    mutated = true
+                } else if (stored != null && !cursor.isEmpty) {
+                    if (cursor.amount == 1) {
+                        event.view.setCursor(stored.clone())
+                        live.symbolItem = cursor.asOne()
+                        live.symbol = live.symbolItem!!.type
+                        mutated = true
+                    } else if (cursor.isSimilar(stored) && cursor.amount < cursor.maxStackSize) {
+                        cursor.amount += 1
+                        event.view.setCursor(cursor)
+                        live.symbolItem = null
+                        live.symbol = WarpBlock.BLOCK_MATERIAL
+                        mutated = true
+                    }
+                }
+            }
+            ClickType.NUMBER_KEY -> {
+                val hotbarSlot = event.hotbarButton
+                if (hotbarSlot !in 0..8) return
+                val hotbarItem = player.inventory.getItem(hotbarSlot)
+                if (stored == null && hotbarItem != null && !hotbarItem.isEmpty) {
+                    live.symbolItem = hotbarItem.asOne()
+                    live.symbol = live.symbolItem!!.type
+                    if (hotbarItem.amount <= 1) {
+                        player.inventory.setItem(hotbarSlot, null)
+                    } else {
+                        hotbarItem.amount -= 1
+                    }
+                    mutated = true
+                } else if (stored != null && (hotbarItem == null || hotbarItem.isEmpty)) {
+                    player.inventory.setItem(hotbarSlot, stored.clone())
+                    live.symbolItem = null
+                    live.symbol = WarpBlock.BLOCK_MATERIAL
+                    mutated = true
+                } else if (stored != null && hotbarItem != null && !hotbarItem.isEmpty && hotbarItem.amount == 1) {
+                    player.inventory.setItem(hotbarSlot, stored.clone())
+                    live.symbolItem = hotbarItem.asOne()
+                    live.symbol = live.symbolItem!!.type
+                    mutated = true
+                }
+            }
+            else -> return
+        }
+
+        if (mutated) {
+            plugin.saveWarps()
+            plugin.refreshEditorsFor(live.id)
         }
     }
 
@@ -583,16 +716,22 @@ class WarpEditGui(
             title = plugin.renderMessage("dialog-name-title"),
             label = plugin.renderMessage("dialog-name-label"),
             initial = current.name,
-            maxLength = 64,
+            maxLength = maxOf(plugin.nameLength.last * 3, current.name.length, 96),
             onSave = { input ->
                 val live = requireEditableWarp() ?: return@openTextDialog
                 val trimmed = input.trim()
-                when (validateWarpName(trimmed, plugin.warps, live.id)) {
-                    NameValidation.INVALID_LENGTH -> plugin.sendMessage(player, "warp-name-length")
+                when (validateWarpName(trimmed, plugin.warps, live.id, plugin.nameLength)) {
+                    NameValidation.INVALID_LENGTH -> plugin.sendMessage(
+                        player,
+                        "warp-name-length",
+                        "min" to plugin.nameLength.first.toString(),
+                        "max" to plugin.nameLength.last.toString(),
+                    )
                     NameValidation.DUPLICATE -> plugin.sendMessage(player, "warp-name-taken")
                     NameValidation.VALID -> {
                         live.name = trimmed
                         plugin.saveWarps()
+                        plugin.refreshEditorsFor(live.id)
                         plugin.sendMessage(player, "warp-name-updated", "warp" to live.plainName)
                     }
                 }
@@ -620,6 +759,7 @@ class WarpEditGui(
                 } else {
                     live.description = trimmed
                     plugin.saveWarps()
+                    plugin.refreshEditorsFor(live.id)
                     plugin.sendMessage(player, "warp-description-updated")
                 }
                 WarpEditGui(plugin, player, live, returnState).open()
@@ -630,47 +770,15 @@ class WarpEditGui(
         )
     }
 
-    private fun openSymbolDialog(current: PlayerWarp) {
-        openTextDialog(
-            plugin = plugin,
-            player = player,
-            title = plugin.renderMessage("dialog-symbol-title"),
-            label = plugin.renderMessage("dialog-symbol-label"),
-            initial = current.symbol.name,
-            maxLength = 64,
-            onSave = { input ->
-                val live = requireEditableWarp() ?: return@openTextDialog
-                val parsed = parseSymbol(input)
-                if (parsed == null) {
-                    plugin.sendMessage(player, "warp-symbol-invalid", "input" to input.trim())
-                } else {
-                    live.symbol = parsed
-                    plugin.saveWarps()
-                    plugin.sendMessage(player, "warp-symbol-updated", "symbol" to parsed.name)
-                }
-                WarpEditGui(plugin, player, live, returnState).open()
-            },
-            onCancel = {
-                WarpEditGui(plugin, player, current, returnState).open()
-            },
-        )
-    }
-
-    private fun setSymbolFromHand(current: PlayerWarp) {
-        val hand = player.inventory.itemInMainHand.type
-        if (!DEFAULT_SYMBOL_CHECK(hand)) return
-        current.symbol = hand
-        plugin.saveWarps()
-        redraw()
-        plugin.sendMessage(player, "warp-symbol-updated", "symbol" to hand.name)
-    }
-
     private fun deleteWarp(current: PlayerWarp) {
         if (!plugin.removeWarp(current)) {
             plugin.sendMessage(player, "warp-deleted-elsewhere")
             openListNextTick()
             return
         }
+        plugin.closeEditorsFor(current.id, except = player.uniqueId)
+        val storedSymbol = current.symbolItem
+        current.symbolItem = null
         plugin.saveWarps()
 
         current.blockPos?.let { pos ->
@@ -692,14 +800,18 @@ class WarpEditGui(
             }
         }
 
+        storedSymbol?.let { giveOrDrop(it) }
         if (current.ownerId == player.uniqueId) {
-            val refund = plugin.warpBlock.createWarpBlockItem()
-            player.inventory.addItem(refund).values.forEach { overflow ->
-                player.world.dropItemNaturally(player.location, overflow)
-            }
+            giveOrDrop(plugin.warpBlock.createWarpBlockItem())
         }
         plugin.sendMessage(player, "warp-deleted", "warp" to current.plainName)
         openListNextTick()
+    }
+
+    private fun giveOrDrop(item: ItemStack) {
+        player.inventory.addItem(item).values.forEach { overflow ->
+            player.world.dropItemNaturally(player.location, overflow)
+        }
     }
 
     private fun openListNextTick() {
@@ -709,15 +821,16 @@ class WarpEditGui(
     }
 
     private companion object {
-        val BORDER_SLOTS = listOf(0..3, 5..8, listOf(9, 11, 13, 15, 17)).flatten()
-        val FOOTER_SLOTS = listOf(18, 20, 21, 22, 23, 24, 26)
+        val BORDER_SLOTS = listOf(0..3, 5..12, 14..19, listOf(21, 23, 25, 26)).flatten()
+        val FOOTER_SLOTS = listOf(27, 29, 30, 32, 33, 35)
         const val SLOT_PREVIEW = 4
-        const val SLOT_NAME = 10
-        const val SLOT_DESCRIPTION = 12
-        const val SLOT_SYMBOL = 14
-        const val SLOT_DELETE = 16
-        const val SLOT_BACK = 19
-        const val SLOT_CLOSE = 25
+        const val SLOT_SYMBOL_LABEL = 13
+        const val SLOT_NAME = 20
+        const val SLOT_SYMBOL = 22
+        const val SLOT_DESCRIPTION = 24
+        const val SLOT_BACK = 28
+        const val SLOT_DELETE = 31
+        const val SLOT_CLOSE = 34
     }
 }
 
@@ -795,13 +908,25 @@ private fun locationComponent(loc: WarpLocation): Component = Component.text(
 private fun fillerItem(material: Material): ItemStack =
     ItemStack.of(material).apply { setData(DataComponentTypes.TOOLTIP_DISPLAY, HIDE_ALL_TOOLTIP) }
 
+private fun warpIconItem(warp: PlayerWarp, name: Component, lore: List<Component> = emptyList()): ItemStack {
+    val item = warp.symbolItem?.asOne() ?: ItemStack.of(sanitizeSymbol(warp.symbol))
+    return styleMenuItem(item, name, lore)
+}
+
 private fun menuItem(
     material: Material,
     name: Component,
     lore: List<Component> = emptyList(),
     glint: Boolean = false,
 ): ItemStack {
-    val item = ItemStack.of(material)
+    val item = styleMenuItem(ItemStack.of(material), name, lore)
+    if (glint) {
+        item.setData(DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE, true)
+    }
+    return item
+}
+
+private fun styleMenuItem(item: ItemStack, name: Component, lore: List<Component>): ItemStack {
     val meta = item.itemMeta
     meta.displayName(name.nonItalic().colorIfAbsent(NamedTextColor.WHITE))
     if (lore.isNotEmpty()) {
@@ -809,9 +934,6 @@ private fun menuItem(
     }
     item.itemMeta = meta
     item.setData(DataComponentTypes.TOOLTIP_DISPLAY, HIDDEN_ICON_TOOLTIPS)
-    if (glint) {
-        item.setData(DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE, true)
-    }
     return item
 }
 
