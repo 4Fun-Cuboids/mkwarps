@@ -1,8 +1,12 @@
-name: NaWarpy
-version: 3.9
-main: com.github.krzmaciek.nawarpy.NaWarpy
-api-version: 1.16
-commands:
-  wtp:
-    description: Wtp to komenda ułatwiająca teleportacje do warpów graczy.
-depend: [helper]
+name: MkWarps
+version: '${version}'
+main: com.mkwarps.MkWarpsPlugin
+api-version: '26.3'
+description: Warpy graczy z menu GUI i komendą /wtp.
+libraries:
+  - org.jetbrains.kotlin:kotlin-stdlib:${kotlinVersion}
+
+permissions:
+  mkwarps.admin:
+    description: Pozwala edytować i usuwać warpy innych graczy.
+    default: op
