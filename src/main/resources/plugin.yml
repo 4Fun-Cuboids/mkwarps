@@ -7,6 +7,9 @@ libraries:
   - org.jetbrains.kotlin:kotlin-stdlib:${kotlinVersion}
 
 permissions:
+  mkwarps.help:
+    description: Pozwala wyświetlić pomoc MkWarps za pomocą /mkwarps.
+    default: true
   mkwarps.admin:
     description: Pozwala edytować i usuwać warpy innych graczy.
     default: op

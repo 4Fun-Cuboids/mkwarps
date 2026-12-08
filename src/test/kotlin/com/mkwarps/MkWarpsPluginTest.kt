@@ -152,4 +152,61 @@ class MkWarpsPluginTest {
         assertEquals(Material.DIAMOND_BLOCK, loadedLegacy.symbol)
         assertEquals(-20.0, loadedLegacy.location.z)
     }
+
+    @Test
+    fun helpLinesRenderInteractiveComponentsAndRespectAdminPermission() {
+        val plain = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+
+        fun hasClickEvent(c: net.kyori.adventure.text.Component): Boolean =
+            c.clickEvent() != null || c.children().any(::hasClickEvent)
+
+        fun firstClickEvent(c: net.kyori.adventure.text.Component): net.kyori.adventure.text.event.ClickEvent<*>? =
+            c.clickEvent() ?: c.children().firstNotNullOfOrNull(::firstClickEvent)
+
+        fun collectHovers(c: net.kyori.adventure.text.Component): List<String> {
+            val here = (c.hoverEvent()?.value() as? net.kyori.adventure.text.Component)
+                ?.let { listOf(plain.serialize(it)) } ?: emptyList()
+            return here + c.children().flatMap(::collectHovers)
+        }
+
+        fun hasDarkGrayStrikethrough(
+            c: net.kyori.adventure.text.Component,
+            inheritedDarkGray: Boolean = false,
+            inheritedStrike: Boolean = false,
+        ): Boolean {
+            val darkGray = c.color()?.let { it == net.kyori.adventure.text.format.NamedTextColor.DARK_GRAY }
+                ?: inheritedDarkGray
+            val strike = when (c.decoration(net.kyori.adventure.text.format.TextDecoration.STRIKETHROUGH)) {
+                net.kyori.adventure.text.format.TextDecoration.State.TRUE -> true
+                net.kyori.adventure.text.format.TextDecoration.State.FALSE -> false
+                net.kyori.adventure.text.format.TextDecoration.State.NOT_SET -> inheritedStrike
+            }
+            return (darkGray && strike) || c.children().any { hasDarkGrayStrikethrough(it, darkGray, strike) }
+        }
+
+        val playerLines = buildHelpLines("1.0.0", isAdmin = false)
+        assertEquals(5, playerLines.size)
+        assertEquals("Warpy | MkWarps v1.0.0", plain.serialize(playerLines[0]))
+        assertTrue(hasDarkGrayStrikethrough(playerLines[1]))
+
+        val pwarpClick = firstClickEvent(playerLines[2])
+        assertEquals(net.kyori.adventure.text.event.ClickEvent.Action.RUN_COMMAND, pwarpClick?.action())
+        assertEquals("/pwarp", (pwarpClick?.payload() as? net.kyori.adventure.text.event.ClickEvent.Payload.Text)?.value())
+        assertTrue(collectHovers(playerLines[2]).isNotEmpty())
+
+        assertTrue(plain.serialize(playerLines[3]).contains("/wtp <nazwa>"))
+        val wtpClick = firstClickEvent(playerLines[3])
+        assertEquals(net.kyori.adventure.text.event.ClickEvent.Action.SUGGEST_COMMAND, wtpClick?.action())
+        assertEquals("/wtp ", (wtpClick?.payload() as? net.kyori.adventure.text.event.ClickEvent.Payload.Text)?.value())
+        assertTrue(collectHovers(playerLines[3]).joinToString("\n").contains("/przenies"))
+
+        assertFalse(hasClickEvent(playerLines[4]))
+        assertTrue(collectHovers(playerLines[4]).joinToString("\n").contains("2 bloki szmaragdu"))
+        assertFalse(playerLines.any { plain.serialize(it).contains("🔒") })
+
+        val adminLines = buildHelpLines("1.0.0", isAdmin = true)
+        assertEquals(6, adminLines.size)
+        assertTrue(plain.serialize(adminLines[5]).contains("🔒"))
+        assertTrue(collectHovers(adminLines[5]).joinToString("\n").contains("mkwarps.admin"))
+    }
 }

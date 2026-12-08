@@ -8,6 +8,7 @@ PaperMC 26.3 plugin for player warps (`/pwarp`, `/wtp`).
 
 - `/pwarp` — open player warps GUI (create a warp for 2 Emerald Blocks, edit/delete your own).
 - `/wtp <nazwa>` (`/przenies`, `/ptp`, `/tl`) — teleport to a warp after waiting 5 seconds without moving.
+- `/mkwarps` (`/pwarphelp`, `/pwarp help`) — show interactive plugin help (`mkwarps.help`, `true`).
 - `mkwarps.admin` (`op`) — edit or delete any player's warp.
 
 ## Build & Dev Server

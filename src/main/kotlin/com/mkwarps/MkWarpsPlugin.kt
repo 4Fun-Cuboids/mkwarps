@@ -11,6 +11,7 @@ import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.minimessage.MiniMessage
+import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Bukkit
@@ -301,6 +302,11 @@ class MkWarpsPlugin : JavaPlugin() {
                     }
                     Command.SINGLE_SUCCESS
                 }
+                .then(
+                    Commands.literal("help")
+                        .requires { it.sender.hasPermission("mkwarps.help") }
+                        .executes(::handleHelp),
+                )
                 .build(),
             "Otwórz menu warpów graczy",
             emptyList(),
@@ -326,6 +332,23 @@ class MkWarpsPlugin : JavaPlugin() {
             "Wtp to komenda ułatwiająca teleportacje do warpów graczy.",
             listOf("przenies", "ptp", "tl"),
         )
+
+        registrar.register(
+            Commands.literal("mkwarps")
+                .requires { it.sender.hasPermission("mkwarps.help") }
+                .executes(::handleHelp)
+                .then(Commands.literal("help").executes(::handleHelp))
+                .build(),
+            "Wyświetl pomoc pluginu MkWarps",
+            listOf("pwarphelp"),
+        )
+    }
+
+    private fun handleHelp(context: CommandContext<CommandSourceStack>): Int {
+        val sender = context.source.sender
+        val lines = buildHelpLines(pluginMeta.version, sender.hasPermission("mkwarps.admin"))
+        lines.forEach(sender::sendMessage)
+        return Command.SINGLE_SUCCESS
     }
 
     private fun suggestWarps(
@@ -356,5 +379,37 @@ class MkWarpsPlugin : JavaPlugin() {
         }
         warpPlayer(player, found)
         return Command.SINGLE_SUCCESS
+    }
+}
+
+internal fun buildHelpLines(version: String, isAdmin: Boolean): List<Component> = buildList {
+    add(
+        MINI_MESSAGE.deserialize(
+            "<aqua>Warpy</aqua> <dark_gray>|</dark_gray> <gradient:#38bdf8:#34d399>MkWarps</gradient> <dark_gray>v<version></dark_gray>",
+            Placeholder.unparsed("version", version),
+        ),
+    )
+    add(mm("<dark_gray><strikethrough>                                                </strikethrough></dark_gray>"))
+    add(
+        mm(
+            " <hover:show_text:'<gray>Kliknij, aby otworzyć menu warpów</gray><newline><dark_gray>LPM — teleport · PPM — edycja</dark_gray>'><click:run_command:'/pwarp'><aqua>/pwarp</aqua></click></hover> <dark_gray>–</dark_gray> <gray>otwórz menu warpów graczy</gray>",
+        ),
+    )
+    add(
+        mm(
+            " <hover:show_text:'<gray>Kliknij, aby wpisać komendę</gray><newline><dark_gray>Aliasy: /przenies, /ptp, /tl · 5 s bez ruchu</dark_gray>'><click:suggest_command:'/wtp '><aqua>/wtp <white>\\<nazwa></white></aqua></click></hover> <dark_gray>–</dark_gray> <gray>teleportuj się do warpa</gray>",
+        ),
+    )
+    add(
+        mm(
+            " <hover:show_text:'<white>Nowy warp:</white><newline><gray>Koszt: 2 bloki szmaragdu (zwrot przy usunięciu)</gray><newline><gray>Nazwa: 3–16 znaków · Opis: 3–40 znaków</gray><newline><dark_gray>Obsługuje kody kolorów &</dark_gray>'><green>Tworzenie warpa</green></hover> <dark_gray>–</dark_gray> <gray>w <white>/pwarp</white> (2 bloki szmaragdu)</gray>",
+        ),
+    )
+    if (isAdmin) {
+        add(
+            mm(
+                " <hover:show_text:'<gray>Kliknij PPM na dowolny warp w /pwarp</gray><newline><dark_gray>Wymaga uprawnienia mkwarps.admin</dark_gray>'><gold>🔒</gold> <aqua>Tryb admina</aqua></hover> <dark_gray>–</dark_gray> <gray>edycja i usuwanie cudzych warpów</gray>",
+            ),
+        )
     }
 }
