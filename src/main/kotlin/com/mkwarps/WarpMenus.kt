@@ -350,13 +350,13 @@ class WarpRecipeGui(
     plugin: MkWarpsPlugin,
     player: Player,
     private val returnState: WarpListState,
-) : PluginMenu(plugin, player, 5, plugin.renderMessage("gui-recipe-title")) {
+) : PluginMenu(plugin, player, 6, plugin.renderMessage("gui-recipe-title")) {
 
     override fun redraw() {
         inventory.clear()
 
         val borderPane = fillerItem(Material.GRAY_STAINED_GLASS_PANE)
-        for (slot in 0..35) {
+        for (slot in 0..44) {
             inventory.setItem(slot, borderPane)
         }
         val footerPane = fillerItem(Material.BLACK_STAINED_GLASS_PANE)
@@ -431,12 +431,12 @@ class WarpRecipeGui(
     }
 
     private companion object {
-        val FOOTER_SLOTS = listOf(36, 38, 39, 41, 42, 44)
+        val FOOTER_SLOTS = listOf(45, 47, 48, 50, 51, 53)
         const val SLOT_TABLE = 23
         const val SLOT_RESULT = 25
-        const val SLOT_BACK = 37
-        const val SLOT_TIP = 40
-        const val SLOT_CLOSE = 43
+        const val SLOT_BACK = 46
+        const val SLOT_TIP = 49
+        const val SLOT_CLOSE = 52
     }
 }
 

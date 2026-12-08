@@ -224,9 +224,15 @@ class MkWarpsPluginTest {
         assertFalse(playerLines.any { plain.serialize(it).contains("🔒") })
 
         val adminLines = buildHelpLines(yaml, "1.0.0", isAdmin = true)
-        assertEquals(6, adminLines.size)
+        assertEquals(7, adminLines.size)
         assertTrue(plain.serialize(adminLines[5]).contains("🔒"))
+        assertTrue(plain.serialize(adminLines[5]).contains("/mkwarps give [gracz] [ilość]"))
+        val giveClick = firstClickEvent(adminLines[5])
+        assertEquals(ClickEvent.Action.SUGGEST_COMMAND, giveClick?.action())
+        assertEquals("/mkwarps give ", (giveClick?.payload() as? ClickEvent.Payload.Text)?.value())
         assertTrue(collectHovers(adminLines[5]).joinToString("\n").contains("mkwarps.admin"))
+        assertTrue(plain.serialize(adminLines[6]).contains("🔒"))
+        assertTrue(collectHovers(adminLines[6]).joinToString("\n").contains("mkwarps.admin"))
 
         val userYaml = YamlConfiguration().apply { setDefaults(yaml) }
         val fallbackLines = buildHelpLines(userYaml, "1.0.0", isAdmin = false)

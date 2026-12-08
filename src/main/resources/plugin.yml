@@ -11,5 +11,5 @@ permissions:
     description: Pozwala wyświetlić pomoc MkWarps za pomocą /mkwarps.
     default: true
   mkwarps.admin:
-    description: Pozwala edytować i usuwać warpy innych graczy.
+    description: Pozwala edytować i usuwać warpy innych graczy oraz wydawać blok warpa (/mkwarps give).
     default: op

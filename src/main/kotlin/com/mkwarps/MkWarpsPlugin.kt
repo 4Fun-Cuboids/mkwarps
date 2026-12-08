@@ -1,12 +1,15 @@
 package com.mkwarps
 
 import com.mojang.brigadier.Command
+import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.context.CommandContext
 import com.mojang.brigadier.suggestion.Suggestions
 import com.mojang.brigadier.suggestion.SuggestionsBuilder
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
+import io.papermc.paper.command.brigadier.argument.ArgumentTypes
+import io.papermc.paper.command.brigadier.argument.resolvers.selector.PlayerSelectorArgumentResolver
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.TextDecoration
@@ -279,6 +282,7 @@ internal fun buildHelpLines(
     add(renderTemplate(messages.getString("help-wtp") ?: "help-wtp", prefix))
     add(renderTemplate(messages.getString("help-craft-tip") ?: "help-craft-tip", prefix))
     if (isAdmin) {
+        add(renderTemplate(messages.getString("help-give") ?: "help-give", prefix))
         add(renderTemplate(messages.getString("help-admin") ?: "help-admin", prefix))
     }
 }
@@ -482,13 +486,60 @@ class MkWarpsPlugin : JavaPlugin() {
 
         registrar.register(
             Commands.literal("mkwarps")
-                .requires { it.sender.hasPermission("mkwarps.help") }
+                .requires { it.sender.hasPermission("mkwarps.help") || it.sender.hasPermission("mkwarps.admin") }
                 .executes(::handleHelp)
-                .then(Commands.literal("help").executes(::handleHelp))
+                .then(
+                    Commands.literal("help")
+                        .requires { it.sender.hasPermission("mkwarps.help") }
+                        .executes(::handleHelp),
+                )
+                .then(
+                    Commands.literal("give")
+                        .requires { it.sender.hasPermission("mkwarps.admin") }
+                        .executes { ctx ->
+                            val sender = ctx.source.sender
+                            if (sender is Player) {
+                                giveWarpBlock(sender, sender, 1)
+                            } else {
+                                sendMessage(sender, "only-players")
+                            }
+                            Command.SINGLE_SUCCESS
+                        }
+                        .then(
+                            Commands.argument("player", ArgumentTypes.player())
+                                .executes { ctx ->
+                                    val target = ctx.getArgument("player", PlayerSelectorArgumentResolver::class.java)
+                                        .resolve(ctx.source).first()
+                                    giveWarpBlock(ctx.source.sender, target, 1)
+                                    Command.SINGLE_SUCCESS
+                                }
+                                .then(
+                                    Commands.argument("amount", IntegerArgumentType.integer(1, 64))
+                                        .executes { ctx ->
+                                            val target = ctx.getArgument("player", PlayerSelectorArgumentResolver::class.java)
+                                                .resolve(ctx.source).first()
+                                            val amount = IntegerArgumentType.getInteger(ctx, "amount")
+                                            giveWarpBlock(ctx.source.sender, target, amount)
+                                            Command.SINGLE_SUCCESS
+                                        },
+                                ),
+                        ),
+                )
                 .build(),
             "Wyświetl pomoc pluginu MkWarps",
             listOf("pwarphelp"),
         )
+    }
+
+    private fun giveWarpBlock(sender: CommandSender, target: Player, amount: Int) {
+        val item = warpBlock.createWarpBlockItem().apply { this.amount = amount }
+        target.inventory.addItem(item).values.forEach { overflow ->
+            target.world.dropItemNaturally(target.location, overflow)
+        }
+        sendMessage(target, "warp-block-given", "amount" to amount.toString())
+        if (sender != target) {
+            sendMessage(sender, "warp-block-given-other", "amount" to amount.toString(), "player" to target.name)
+        }
     }
 
     private fun handleHelp(context: CommandContext<CommandSourceStack>): Int {
