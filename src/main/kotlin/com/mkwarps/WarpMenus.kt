@@ -1,5 +1,7 @@
 package com.mkwarps
 
+import io.papermc.paper.datacomponent.DataComponentTypes
+import io.papermc.paper.datacomponent.item.TooltipDisplay
 import io.papermc.paper.dialog.Dialog
 import io.papermc.paper.registry.data.dialog.ActionButton
 import io.papermc.paper.registry.data.dialog.DialogBase
@@ -22,6 +24,26 @@ import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemStack
 import java.util.UUID
+import kotlin.math.floor
+
+private val HIDDEN_ICON_TOOLTIPS: TooltipDisplay by lazy {
+    TooltipDisplay.tooltipDisplay()
+        .addHiddenComponents(
+            DataComponentTypes.ATTRIBUTE_MODIFIERS,
+            DataComponentTypes.POTION_CONTENTS,
+            DataComponentTypes.ENCHANTMENTS,
+            DataComponentTypes.STORED_ENCHANTMENTS,
+            DataComponentTypes.TRIM,
+            DataComponentTypes.DYED_COLOR,
+            DataComponentTypes.JUKEBOX_PLAYABLE,
+            DataComponentTypes.BANNER_PATTERNS,
+        )
+        .build()
+}
+
+private val HIDE_ALL_TOOLTIP: TooltipDisplay by lazy {
+    TooltipDisplay.tooltipDisplay().hideTooltip(true).build()
+}
 
 abstract class PluginMenu(
     protected val plugin: MkWarpsPlugin,
@@ -72,7 +94,7 @@ class WarpGui(
     plugin: MkWarpsPlugin,
     player: Player,
     initialState: WarpListState = WarpListState(),
-) : PluginMenu(plugin, player, 6, Component.text("Warpy graczy")) {
+) : PluginMenu(plugin, player, 6, mm("<dark_aqua>Warpy graczy</dark_aqua>")) {
 
     private var onlyOwn = initialState.onlyOwn
     private var searchTerm = initialState.searchTerm
@@ -85,74 +107,118 @@ class WarpGui(
     override fun redraw() {
         inventory.clear()
 
+        val borderPane = fillerItem(Material.GRAY_STAINED_GLASS_PANE)
+        for (slot in BORDER_SLOTS) {
+            inventory.setItem(slot, borderPane)
+        }
+        val dividerPane = fillerItem(Material.BLACK_STAINED_GLASS_PANE)
+        for (slot in DIVIDER_SLOTS) {
+            inventory.setItem(slot, dividerPane)
+        }
+
         val ownerFilter = if (onlyOwn) player.uniqueId else null
         val paged = filterAndPage(plugin.warps, ownerFilter, searchTerm, page, WARP_SLOTS.size)
         page = paged.page
         totalPages = paged.totalPages
         displayedWarps = paged.items
 
-        for ((index, warp) in displayedWarps.withIndex()) {
-            inventory.setItem(WARP_SLOTS[index], buildWarpItem(warp))
+        if (displayedWarps.isEmpty()) {
+            inventory.setItem(SLOT_EMPTY, buildEmptyItem())
+        } else {
+            for ((index, warp) in displayedWarps.withIndex()) {
+                inventory.setItem(WARP_SLOTS[index], buildWarpItem(warp))
+            }
         }
 
         inventory.setItem(
             SLOT_FILTER,
             menuItem(
-                if (onlyOwn) Material.STRING else Material.COBWEB,
-                Component.text(if (onlyOwn) "Pokazuję tylko twoje warpy" else "Pokazuję wszystkie warpy"),
-                listOf(Component.text("Kliknij LPM by zmienić")),
+                Material.HOPPER,
+                mm(if (onlyOwn) "<aqua>Filtr: <white>tylko Twoje</white></aqua>" else "<gray>Filtr: <white>wszystkie</white></gray>"),
+                listOf(
+                    Component.empty(),
+                    mm("<dark_gray>▸ <gray>LPM</gray> przełącz filtr</dark_gray>"),
+                ),
+                glint = onlyOwn,
             ),
         )
         inventory.setItem(
             SLOT_ADD,
             menuItem(
-                Material.GREEN_WOOL,
-                Component.text("Dodaj nowy warp"),
-                listOf(Component.text("Kliknij LPM by użyć")),
+                Material.EMERALD,
+                mm("<green>Dodaj nowy warp</green>"),
+                listOf(
+                    mm("<gray>Koszt: <white>2 bloki szmaragdu</white></gray>"),
+                    Component.empty(),
+                    mm("<dark_gray>▸ <gray>LPM</gray> utwórz w tym miejscu</dark_gray>"),
+                ),
             ),
         )
         inventory.setItem(
             SLOT_PREV,
             menuItem(
                 Material.ARROW,
-                Component.text("Przewiń w lewo"),
-                listOf(mm(if (page == 0) "<red>Pierwsza strona</red>" else "Kliknij by przewinąć")),
+                mm(if (page > 0) "<aqua>← Poprzednia strona</aqua>" else "<dark_gray>← Poprzednia strona</dark_gray>"),
+                listOf(
+                    mm(
+                        if (page > 0) {
+                            "<dark_gray>▸ <gray>LPM</gray> strona $page z $totalPages</dark_gray>"
+                        } else {
+                            "<dark_gray>Pierwsza strona</dark_gray>"
+                        },
+                    ),
+                ),
             ),
         )
         inventory.setItem(
             SLOT_PAGE_INFO,
             menuItem(
-                Material.PAPER,
-                Component.text("Aktualna strona"),
-                listOf(Component.text("Numer ${page + 1}")),
+                Material.BOOK,
+                mm("<aqua>Strona <white>${page + 1}</white><dark_gray>/</dark_gray><white>$totalPages</white></aqua>"),
+                listOf(mm("<gray>Warpów: <white>${paged.totalMatches}</white></gray>")),
             ),
         )
         inventory.setItem(
             SLOT_NEXT,
             menuItem(
                 Material.ARROW,
-                Component.text("Przewiń w prawo"),
-                listOf(mm(if (page + 1 < totalPages) "Kliknij by przewinąć" else "<red>Ostatnia strona</red>")),
+                mm(if (page + 1 < totalPages) "<aqua>Następna strona →</aqua>" else "<dark_gray>Następna strona →</dark_gray>"),
+                listOf(
+                    mm(
+                        if (page + 1 < totalPages) {
+                            "<dark_gray>▸ <gray>LPM</gray> strona ${page + 2} z $totalPages</dark_gray>"
+                        } else {
+                            "<dark_gray>Ostatnia strona</dark_gray>"
+                        },
+                    ),
+                ),
             ),
         )
+        val termComponent = if (searchTerm != null) {
+            Component.text(searchTerm!!, NamedTextColor.WHITE)
+        } else {
+            Component.text("brak", NamedTextColor.DARK_GRAY)
+        }
         inventory.setItem(
             SLOT_SEARCH,
             menuItem(
-                Material.NAME_TAG,
-                Component.text("Wyszukaj"),
+                Material.SPYGLASS,
+                mm("<aqua>Wyszukaj</aqua>"),
                 listOf(
-                    Component.text("LPM by wyszukać"),
-                    Component.text("PPM by zresetować"),
-                    Component.text("Obecne hasło: ${searchTerm ?: "brak"}"),
+                    Component.text("Hasło: ", NamedTextColor.GRAY).append(termComponent),
+                    Component.empty(),
+                    mm("<dark_gray>▸ <gray>LPM</gray> wpisz hasło</dark_gray>"),
+                    mm("<dark_gray>▸ <gray>PPM</gray> wyczyść</dark_gray>"),
                 ),
+                glint = searchTerm != null,
             ),
         )
         inventory.setItem(
             SLOT_CLOSE,
             menuItem(
                 Material.BARRIER,
-                Component.text("Wyjdź"),
-                listOf(Component.text("Kliknij by opuścić menu")),
+                mm("<red>Zamknij</red>"),
+                listOf(mm("<dark_gray>▸ <gray>LPM</gray> opuść menu</dark_gray>")),
             ),
         )
     }
@@ -239,8 +305,8 @@ class WarpGui(
         openTextDialog(
             plugin = plugin,
             player = player,
-            title = Component.text("Wyszukaj warp"),
-            label = Component.text("Podaj hasło wyszukiwania:"),
+            title = mm("<aqua>Wyszukaj warp</aqua>"),
+            label = mm("<gray>Podaj hasło wyszukiwania:</gray>"),
             initial = searchTerm ?: "",
             maxLength = 32,
             onSave = { input ->
@@ -253,26 +319,51 @@ class WarpGui(
         )
     }
 
+    private fun buildEmptyItem(): ItemStack = when {
+        searchTerm != null -> menuItem(
+            Material.SPYGLASS,
+            mm("<gray>Brak pasujących warpów</gray>"),
+            listOf(
+                Component.text("Brak wyników dla: \"${searchTerm!!}\"", NamedTextColor.DARK_GRAY),
+                mm("<dark_gray>Kliknij PPM na wyszukiwarkę, aby wyczyścić</dark_gray>"),
+            ),
+        )
+        onlyOwn -> menuItem(
+            Material.COMPASS,
+            mm("<gray>Nie masz jeszcze warpów</gray>"),
+            listOf(mm("<dark_gray>Użyj przycisku poniżej, aby utworzyć warp</dark_gray>")),
+        )
+        else -> menuItem(
+            Material.COMPASS,
+            mm("<gray>Brak warpów graczy</gray>"),
+            listOf(mm("<dark_gray>Użyj przycisku poniżej, aby utworzyć pierwszy warp</dark_gray>")),
+        )
+    }
+
     private fun buildWarpItem(warp: PlayerWarp): ItemStack {
-        val lore = ArrayList<Component>(4)
-        lore.add(parseLegacy(warp.description))
+        val lore = ArrayList<Component>(5)
+        lore.add(parseLegacy(warp.description).colorIfAbsent(NamedTextColor.GRAY))
+        lore.add(Component.empty())
         if (warp.ownerId == player.uniqueId) {
-            lore.add(mm("<gray>Twój warp</gray>"))
-            lore.add(mm("<dark_gray>LPM by przeteleportować</dark_gray>"))
-            lore.add(mm("<dark_gray>PPM by edytować</dark_gray>"))
+            lore.add(mm("<green>Twój warp</green>"))
+            lore.add(mm("<dark_gray>▸ <aqua>LPM</aqua> teleportuj</dark_gray>"))
+            lore.add(mm("<dark_gray>▸ <gray>PPM</gray> edytuj</dark_gray>"))
         } else {
             val ownerName = Bukkit.getOfflinePlayer(warp.ownerId).name ?: "?"
-            lore.add(Component.text("Gracza $ownerName", NamedTextColor.GRAY))
-            lore.add(mm("<dark_gray>LPM by przeteleportować</dark_gray>"))
+            lore.add(Component.text("Gracza ", NamedTextColor.GRAY).append(Component.text(ownerName, NamedTextColor.WHITE)))
+            lore.add(mm("<dark_gray>▸ <aqua>LPM</aqua> teleportuj</dark_gray>"))
             if (player.hasPermission("mkwarps.admin")) {
-                lore.add(mm("<dark_gray>PPM by edytować (jako admin)</dark_gray>"))
+                lore.add(mm("<dark_gray>▸ <gold>PPM</gold> edytuj (admin)</dark_gray>"))
             }
         }
         return menuItem(sanitizeSymbol(warp.symbol), parseLegacy(warp.name), lore)
     }
 
     private companion object {
+        val BORDER_SLOTS = listOf(0..8, listOf(9, 17, 18, 26, 27, 35, 45, 53)).flatten()
+        val DIVIDER_SLOTS = (36..44).toList()
         val WARP_SLOTS = listOf(10..16, 19..25, 28..34).flatten()
+        const val SLOT_EMPTY = 22
         const val SLOT_FILTER = 46
         const val SLOT_ADD = 47
         const val SLOT_PREV = 48
@@ -288,28 +379,55 @@ class WarpEditGui(
     player: Player,
     private val warp: PlayerWarp,
     private val returnState: WarpListState,
-) : PluginMenu(plugin, player, 3, Component.text("Edycja warpa")) {
+) : PluginMenu(plugin, player, 3, mm("<dark_aqua>Edycja warpa</dark_aqua>")) {
 
     override fun redraw() {
         inventory.clear()
 
+        val borderPane = fillerItem(Material.GRAY_STAINED_GLASS_PANE)
+        for (slot in BORDER_SLOTS) {
+            inventory.setItem(slot, borderPane)
+        }
+        val footerPane = fillerItem(Material.BLACK_STAINED_GLASS_PANE)
+        for (slot in FOOTER_SLOTS) {
+            inventory.setItem(slot, footerPane)
+        }
+
+        val locLine = locationComponent(warp.location)
+        inventory.setItem(
+            SLOT_PREVIEW,
+            menuItem(
+                sanitizeSymbol(warp.symbol),
+                parseLegacy(warp.name),
+                listOf(
+                    parseLegacy(warp.description).colorIfAbsent(NamedTextColor.GRAY),
+                    Component.empty(),
+                    locLine,
+                ),
+            ),
+        )
         inventory.setItem(
             SLOT_NAME,
             menuItem(
-                Material.PAPER,
-                Component.text("Nazwa twojego warpa"),
-                listOf(parseLegacy(warp.name), mm("<white>LPM by edytować</white>")),
+                Material.NAME_TAG,
+                mm("<aqua>Nazwa warpa</aqua>"),
+                listOf(
+                    parseLegacy(warp.name),
+                    Component.empty(),
+                    mm("<dark_gray>▸ <gray>LPM</gray> zmień nazwę</dark_gray>"),
+                ),
             ),
         )
         inventory.setItem(
             SLOT_SYMBOL,
             menuItem(
                 sanitizeSymbol(warp.symbol),
-                Component.text("Symbol twojego warpa"),
+                mm("<aqua>Symbol warpa</aqua>"),
                 listOf(
-                    Component.text(warp.symbol.name),
-                    mm("<white>LPM by edytować</white>"),
-                    mm("<white>PPM by ustawić na trzymany przedmiot</white>"),
+                    Component.text(warp.symbol.name, NamedTextColor.GRAY),
+                    Component.empty(),
+                    mm("<dark_gray>▸ <gray>LPM</gray> wpisz materiał</dark_gray>"),
+                    mm("<dark_gray>▸ <gray>PPM</gray> użyj przedmiotu w ręce</dark_gray>"),
                 ),
             ),
         )
@@ -317,36 +435,51 @@ class WarpEditGui(
             SLOT_LOCATION,
             menuItem(
                 Material.COMPASS,
-                Component.text("Lokalizacja twojego warpa"),
-                listOf(mm("<white>LPM by ustawić na obecną</white>")),
+                mm("<aqua>Lokalizacja</aqua>"),
+                listOf(
+                    locLine,
+                    Component.empty(),
+                    mm("<dark_gray>▸ <gray>LPM</gray> ustaw na obecną pozycję</dark_gray>"),
+                ),
             ),
         )
         inventory.setItem(
             SLOT_DESCRIPTION,
             menuItem(
-                Material.FEATHER,
-                Component.text("Opis twojego warpa"),
-                listOf(parseLegacy(warp.description), mm("<white>LPM by edytować</white>")),
+                Material.WRITABLE_BOOK,
+                mm("<aqua>Opis warpa</aqua>"),
+                listOf(
+                    parseLegacy(warp.description),
+                    Component.empty(),
+                    mm("<dark_gray>▸ <gray>LPM</gray> zmień opis</dark_gray>"),
+                ),
             ),
         )
+        val deleteLore = buildList {
+            if (warp.ownerId == player.uniqueId) {
+                add(mm("<gray>Zwraca <white>2 bloki szmaragdu</white></gray>"))
+            }
+            add(Component.empty())
+            add(mm("<dark_gray>▸ <red>LPM</red> usuń na stałe</dark_gray>"))
+        }
         inventory.setItem(
             SLOT_DELETE,
-            menuItem(Material.REDSTONE_BLOCK, Component.text("Usuń warpa")),
+            menuItem(Material.REDSTONE_BLOCK, mm("<red>Usuń warp</red>"), deleteLore),
         )
         inventory.setItem(
             SLOT_BACK,
             menuItem(
                 Material.ARROW,
-                Component.text("Powrót do poprzedniego menu"),
-                listOf(mm("<white>Kliknij by wrócić do menu głównego</white>")),
+                mm("<aqua>← Powrót</aqua>"),
+                listOf(mm("<dark_gray>▸ <gray>LPM</gray> wróć do listy</dark_gray>")),
             ),
         )
         inventory.setItem(
             SLOT_CLOSE,
             menuItem(
                 Material.BARRIER,
-                mm("<red>Wyjdź</red>"),
-                listOf(mm("<white>Kliknij by opuścić menu</white>")),
+                mm("<red>Zamknij</red>"),
+                listOf(mm("<dark_gray>▸ <gray>LPM</gray> opuść menu</dark_gray>")),
             ),
         )
     }
@@ -394,8 +527,8 @@ class WarpEditGui(
         openTextDialog(
             plugin = plugin,
             player = player,
-            title = Component.text("Nazwa warpa"),
-            label = Component.text("Podaj nową nazwę warpa:"),
+            title = mm("<aqua>Nazwa warpa</aqua>"),
+            label = mm("<gray>Podaj nową nazwę warpa:</gray>"),
             initial = current.name,
             maxLength = 64,
             onSave = { input ->
@@ -425,8 +558,8 @@ class WarpEditGui(
         openTextDialog(
             plugin = plugin,
             player = player,
-            title = Component.text("Opis warpa"),
-            label = Component.text("Podaj nowy opis warpa:"),
+            title = mm("<aqua>Opis warpa</aqua>"),
+            label = mm("<gray>Podaj nowy opis warpa:</gray>"),
             initial = current.description,
             maxLength = 128,
             onSave = { input ->
@@ -450,8 +583,8 @@ class WarpEditGui(
         openTextDialog(
             plugin = plugin,
             player = player,
-            title = Component.text("Symbol warpa"),
-            label = Component.text("Podaj symbol warpa:"),
+            title = mm("<aqua>Symbol warpa</aqua>"),
+            label = mm("<gray>Podaj symbol warpa (np. DIAMOND, COMPASS):</gray>"),
             initial = current.symbol.name,
             maxLength = 64,
             onSave = { input ->
@@ -481,6 +614,7 @@ class WarpEditGui(
 
     private fun updateLocation(current: PlayerWarp) {
         current.location = WarpLocation.from(player.location)
+        redraw()
         player.sendMessage(mm("<green>Ustawiono nową lokalizację warpa</green>"))
     }
 
@@ -507,6 +641,9 @@ class WarpEditGui(
     }
 
     private companion object {
+        val BORDER_SLOTS = listOf(0..3, 5..8, listOf(10, 12, 14, 16)).flatten()
+        val FOOTER_SLOTS = listOf(18, 20, 21, 22, 23, 24, 26)
+        const val SLOT_PREVIEW = 4
         const val SLOT_NAME = 9
         const val SLOT_SYMBOL = 11
         const val SLOT_LOCATION = 13
@@ -583,14 +720,31 @@ private fun openTextDialog(
     })
 }
 
-private fun menuItem(material: Material, name: Component, lore: List<Component> = emptyList()): ItemStack {
+private fun locationComponent(loc: WarpLocation): Component = Component.text(
+    "${loc.worldName} (${floor(loc.x).toInt()}, ${floor(loc.y).toInt()}, ${floor(loc.z).toInt()})",
+    NamedTextColor.GRAY,
+)
+
+private fun fillerItem(material: Material): ItemStack =
+    ItemStack.of(material).apply { setData(DataComponentTypes.TOOLTIP_DISPLAY, HIDE_ALL_TOOLTIP) }
+
+private fun menuItem(
+    material: Material,
+    name: Component,
+    lore: List<Component> = emptyList(),
+    glint: Boolean = false,
+): ItemStack {
     val item = ItemStack.of(material)
     val meta = item.itemMeta
-    meta.displayName(name.nonItalic())
+    meta.displayName(name.nonItalic().colorIfAbsent(NamedTextColor.WHITE))
     if (lore.isNotEmpty()) {
-        meta.lore(lore.map { it.nonItalic() })
+        meta.lore(lore.map { it.nonItalic().colorIfAbsent(NamedTextColor.GRAY) })
     }
     item.itemMeta = meta
+    item.setData(DataComponentTypes.TOOLTIP_DISPLAY, HIDDEN_ICON_TOOLTIPS)
+    if (glint) {
+        item.setData(DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE, true)
+    }
     return item
 }
 

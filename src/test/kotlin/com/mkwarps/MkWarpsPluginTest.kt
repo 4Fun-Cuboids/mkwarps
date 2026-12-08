@@ -79,6 +79,7 @@ class MkWarpsPluginTest {
         assertEquals(21, page0.items.size)
         assertEquals(0, page0.page)
         assertEquals(2, page0.totalPages)
+        assertEquals(25, page0.totalMatches)
 
         val pageLast = filterAndPage(warps, ownerFilter = null, searchTerm = null, page = 5, pageSize = 21)
         assertEquals(4, pageLast.items.size)
@@ -86,12 +87,14 @@ class MkWarpsPluginTest {
 
         val own = filterAndPage(warps, ownerFilter = ownerA, searchTerm = "sklep", page = 0, pageSize = 21)
         assertEquals(5, own.items.size)
+        assertEquals(5, own.totalMatches)
         assertTrue(own.items.all { it.ownerId == ownerA })
 
         val empty = filterAndPage(warps, ownerFilter = null, searchTerm = "brak", page = 3, pageSize = 21)
         assertTrue(empty.items.isEmpty())
         assertEquals(1, empty.totalPages)
         assertEquals(0, empty.page)
+        assertEquals(0, empty.totalMatches)
     }
 
     @Test

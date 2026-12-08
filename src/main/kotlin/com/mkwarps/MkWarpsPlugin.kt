@@ -79,6 +79,7 @@ data class WarpPage(
     val items: List<PlayerWarp>,
     val page: Int,
     val totalPages: Int,
+    val totalMatches: Int,
 )
 
 internal fun stripColorCodes(text: String): String =
@@ -148,7 +149,7 @@ internal fun filterAndPage(
     val from = clampedPage * safeSize
     val to = minOf(from + safeSize, filtered.size)
     val slice = if (from < to) filtered.subList(from, to) else emptyList()
-    return WarpPage(slice, clampedPage, totalPages)
+    return WarpPage(slice, clampedPage, totalPages, filtered.size)
 }
 
 internal fun findWarpByName(warps: List<PlayerWarp>, query: String): PlayerWarp? {
