@@ -376,7 +376,7 @@ class WarpGui(
 class WarpRecipeGui(
     plugin: MkWarpsPlugin,
     player: Player,
-    private val returnState: WarpListState,
+    private val returnState: WarpListState?,
 ) : PluginMenu(plugin, player, 6, plugin.renderMessage("gui-recipe-title")) {
 
     override fun redraw() {
@@ -418,11 +418,15 @@ class WarpRecipeGui(
 
         inventory.setItem(
             SLOT_BACK,
-            menuItem(
-                Material.ARROW,
-                plugin.renderMessage("gui-back-name"),
-                listOf(plugin.renderMessage("gui-back-lore")),
-            ),
+            if (returnState == null) {
+                footerPane
+            } else {
+                menuItem(
+                    Material.ARROW,
+                    plugin.renderMessage("gui-back-name"),
+                    listOf(plugin.renderMessage("gui-back-lore")),
+                )
+            },
         )
         inventory.setItem(
             SLOT_TIP,
@@ -433,6 +437,7 @@ class WarpRecipeGui(
                     plugin.renderMessage("gui-recipe-tip-1"),
                     plugin.renderMessage("gui-recipe-tip-2"),
                     plugin.renderMessage("gui-recipe-tip-3"),
+                    plugin.renderMessage("gui-recipe-tip-4"),
                 ),
             ),
         )
@@ -448,7 +453,7 @@ class WarpRecipeGui(
 
     override fun handleClick(slot: Int, click: ClickType) {
         when (slot) {
-            SLOT_BACK -> if (click.isLeftClick) {
+            SLOT_BACK -> if (click.isLeftClick && returnState != null) {
                 plugin.server.scheduler.runTask(plugin, Runnable {
                     if (player.isOnline) WarpGui(plugin, player, returnState).open()
                 })
@@ -555,11 +560,15 @@ class WarpEditGui(
         )
         inventory.setItem(
             SLOT_BACK,
-            menuItem(
-                Material.ARROW,
-                plugin.renderMessage("gui-back-name"),
-                listOf(plugin.renderMessage("gui-back-lore")),
-            ),
+            if (returnState == null) {
+                footerPane
+            } else {
+                menuItem(
+                    Material.ARROW,
+                    plugin.renderMessage("gui-back-name"),
+                    listOf(plugin.renderMessage("gui-back-lore")),
+                )
+            },
         )
         inventory.setItem(
             SLOT_CLOSE,
@@ -598,7 +607,7 @@ class WarpEditGui(
 
     override fun handleClick(slot: Int, click: ClickType) {
         when (slot) {
-            SLOT_BACK -> if (click.isLeftClick) {
+            SLOT_BACK -> if (click.isLeftClick && returnState != null) {
                 openListNextTick()
                 return
             }
@@ -814,9 +823,11 @@ class WarpEditGui(
         }
     }
 
+    /** Returns to the list it came from; an editor opened from the block itself just closes. */
     private fun openListNextTick() {
         plugin.server.scheduler.runTask(plugin, Runnable {
-            if (player.isOnline) WarpGui(plugin, player, returnState ?: WarpListState()).open()
+            if (!player.isOnline) return@Runnable
+            if (returnState != null) WarpGui(plugin, player, returnState).open() else player.closeInventory()
         })
     }
 

@@ -2,15 +2,15 @@
 
 > **Vibe warning:** This plugin was vibe-coded. I have not reviewed the code and take no responsibility for any bugs, data loss, or issues caused by running it. Use at your own risk.
 
-PaperMC 26.3 plugin for player warps (`/pwarp`, `/wtp`) created by crafting and placing **Zakrzywiacz czasoprzestrzeni**.
+PaperMC 26.3 plugin for player warps (`/pwarp`) created by crafting and placing **Zakrzywiacz czasoprzestrzeni**.
 
 ## Commands & Permissions
 
-- `/pwarp` — open player warps GUI and view the crafting recipe.
-- `/wtp <nazwa>` (`/przenies`, `/ptp`, `/tl`) — teleport to a warp after waiting 5 seconds without moving.
+- `/pwarp` — show the warp block crafting recipe.
+- `/wtp <nazwa>` (`/przenies`, `/ptp`, `/tl`) — admins teleport to a warp from anywhere (5 seconds without moving); other players are told to warp from a warp block instead.
 - `/mkwarps` (`/pwarphelp`, `/pwarp help`) — show interactive plugin help (`mkwarps.help`, `true`).
 - `/mkwarps give [gracz] [ilość]` — give **Zakrzywiacz czasoprzestrzeni** warp blocks (`mkwarps.admin`, `op`).
-- `mkwarps.admin` (`op`) — edit or delete any player's warp and give warp blocks.
+- `mkwarps.admin` (`op`) — edit or delete any player's warp, give warp blocks, and open the warp list with `/pwarp` or use `/wtp` from anywhere.
 
 ## Creating & Editing Warps
 
@@ -22,7 +22,7 @@ E P E  or  P P P
 B P B      B E B
 ```
 
-Place the block to register your warp, then right-click the block (or right-click it in `/pwarp`) to edit its name or description, place an item into the empty symbol slot to set its icon (removable anytime and dropped if the block is broken), or delete it. Crouch (Shift) while standing on any warp block to open the `/pwarp` menu.
+Place the block to register your warp, then right-click the block (or right-click it in the warp list) to edit its name or description, place an item into the empty symbol slot to set its icon (removable anytime and dropped if the block is broken), or delete it. Crouch (Shift) while standing on any warp block to open the warp list, then left-click a warp and stand still for 5 seconds to teleport. Warping only works from a warp block, and the list can't be opened any other way.
 
 ## Configuration
 

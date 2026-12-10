@@ -2,7 +2,7 @@ name: MkWarps
 version: '${version}'
 main: com.mkwarps.MkWarpsPlugin
 api-version: '26.3'
-description: Warpy graczy z menu GUI i komendą /wtp.
+description: Warpy graczy tworzone blokiem warpa.
 libraries:
   - org.jetbrains.kotlin:kotlin-stdlib:${kotlinVersion}
 

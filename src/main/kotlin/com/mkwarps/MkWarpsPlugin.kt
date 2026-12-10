@@ -311,7 +311,6 @@ internal fun buildHelpLines(
         add(renderTemplate(divider, prefix))
     }
     add(renderTemplate(messages.getString("help-pwarp") ?: "help-pwarp", prefix))
-    add(renderTemplate(messages.getString("help-wtp") ?: "help-wtp", prefix))
     add(renderTemplate(messages.getString("help-craft-tip") ?: "help-craft-tip", prefix))
     if (isAdmin) {
         add(renderTemplate(messages.getString("help-give") ?: "help-give", prefix))
@@ -426,6 +425,13 @@ class MkWarpsPlugin : JavaPlugin() {
 
     fun findWarpAt(block: Block): PlayerWarp? = findWarpAt(WarpBlockPos.from(block))
 
+    fun warpUnder(player: Player): PlayerWarp? {
+        val loc = player.location
+        val pos = standingBlockPos(loc.world.name, loc.x, loc.y, loc.z) ?: return null
+        val warp = findWarpAt(pos) ?: return null
+        return if (loc.world.getBlockAt(pos.x, pos.y, pos.z).type == WarpBlock.BLOCK_MATERIAL) warp else null
+    }
+
     fun refreshEditorsFor(warpId: UUID) {
         for (online in server.onlinePlayers) {
             val editor = online.openInventory.topInventory.holder as? WarpEditGui ?: continue
@@ -446,7 +452,12 @@ class MkWarpsPlugin : JavaPlugin() {
         saveConfig()
     }
 
+    /** Players warp only from a warp block (the 5 s stand-still check keeps it that way); admins from anywhere. */
     fun warpPlayer(player: Player, warp: PlayerWarp) {
+        if (!player.hasPermission("mkwarps.admin") && warpUnder(player) == null) {
+            sendMessage(player, "teleport-not-on-block")
+            return
+        }
         if (warp.location.toBukkitLocation() == null) {
             sendMessage(player, "world-not-loaded")
             return
@@ -576,8 +587,10 @@ class MkWarpsPlugin : JavaPlugin() {
                     val player = ctx.source.sender as? Player
                     if (player == null) {
                         sendMessage(ctx.source.sender, "only-players")
-                    } else {
+                    } else if (player.hasPermission("mkwarps.admin")) {
                         WarpGui(this, player).open()
+                    } else {
+                        WarpRecipeGui(this, player, returnState = null).open()
                     }
                     Command.SINGLE_SUCCESS
                 }
@@ -587,28 +600,21 @@ class MkWarpsPlugin : JavaPlugin() {
                         .executes(::handleHelp),
                 )
                 .build(),
-            "Otwórz menu warpów graczy",
+            "Pokaż recepturę bloku warpa",
             emptyList(),
         )
 
+        // Admins warp by name; everyone else is pointed at the warp block, their only way to warp.
         registrar.register(
             Commands.literal("wtp")
-                .executes { ctx ->
-                    val sender = ctx.source.sender
-                    if (sender !is Player) {
-                        sendMessage(sender, "only-players")
-                    } else {
-                        sendMessage(sender, "wtp-usage")
-                    }
-                    Command.SINGLE_SUCCESS
-                }
+                .executes { ctx -> handleWtp(ctx.source.sender, query = null) }
                 .then(
                     Commands.argument("warp", StringArgumentType.greedyString())
                         .suggests(::suggestWarps)
-                        .executes(::handleWtp),
+                        .executes { ctx -> handleWtp(ctx.source.sender, StringArgumentType.getString(ctx, "warp")) },
                 )
                 .build(),
-            "Wtp to komenda ułatwiająca teleportacje do warpów graczy.",
+            "Teleport do warpa gracza (admin) lub podpowiedź, jak się teleportować",
             listOf("przenies", "ptp", "tl"),
         )
 
@@ -680,6 +686,7 @@ class MkWarpsPlugin : JavaPlugin() {
         context: CommandContext<CommandSourceStack>,
         builder: SuggestionsBuilder,
     ): CompletableFuture<Suggestions> {
+        if (!context.source.sender.hasPermission("mkwarps.admin")) return builder.buildFuture()
         val remaining = builder.remainingLowerCase
         for (warp in warps) {
             val plain = warp.plainName
@@ -690,19 +697,25 @@ class MkWarpsPlugin : JavaPlugin() {
         return builder.buildFuture()
     }
 
-    private fun handleWtp(context: CommandContext<CommandSourceStack>): Int {
-        val player = context.source.sender as? Player
-        if (player == null) {
-            sendMessage(context.source.sender, "only-players")
+    private fun handleWtp(sender: CommandSender, query: String?): Int {
+        if (!sender.hasPermission("mkwarps.admin")) {
+            sendMessage(sender, "wtp-use-block")
             return Command.SINGLE_SUCCESS
         }
-        val query = StringArgumentType.getString(context, "warp")
+        if (sender !is Player) {
+            sendMessage(sender, "only-players")
+            return Command.SINGLE_SUCCESS
+        }
+        if (query == null) {
+            sendMessage(sender, "wtp-usage")
+            return Command.SINGLE_SUCCESS
+        }
         val found = findWarpByName(warps, query)
         if (found == null) {
-            sendMessage(player, "warp-not-found")
+            sendMessage(sender, "warp-not-found")
             return Command.SINGLE_SUCCESS
         }
-        warpPlayer(player, found)
+        warpPlayer(sender, found)
         return Command.SINGLE_SUCCESS
     }
 }

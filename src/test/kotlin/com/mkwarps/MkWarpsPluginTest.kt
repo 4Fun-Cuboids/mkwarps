@@ -229,36 +229,34 @@ class MkWarpsPluginTest {
             plain.serialize(nameLengthMsg),
         )
 
+        val wtpHint = renderTemplate(yaml.getString("wtp-use-block")!!, yaml.getString("prefix")!!)
+        assertTrue(plain.serialize(wtpHint).contains("Zakrzywiacz czasoprzestrzeni"))
+        assertEquals("/pwarp", (firstClickEvent(wtpHint)?.payload() as? ClickEvent.Payload.Text)?.value())
+
         val playerLines = buildHelpLines(yaml, "1.0.0", isAdmin = false)
-        assertEquals(5, playerLines.size)
+        assertEquals(4, playerLines.size)
         assertEquals("Warpy | MkWarps v1.0.0", plain.serialize(playerLines[0]))
         assertTrue(hasDarkGrayStrikethrough(playerLines[1]))
 
         val pwarpClick = firstClickEvent(playerLines[2])
         assertEquals(ClickEvent.Action.RUN_COMMAND, pwarpClick?.action())
         assertEquals("/pwarp", (pwarpClick?.payload() as? ClickEvent.Payload.Text)?.value())
-        assertTrue(collectHovers(playerLines[2]).isNotEmpty())
+        assertTrue(collectHovers(playerLines[2]).joinToString("\n").contains("kucając na bloku warpa"))
 
-        assertTrue(plain.serialize(playerLines[3]).contains("/wtp <nazwa>"))
-        val wtpClick = firstClickEvent(playerLines[3])
-        assertEquals(ClickEvent.Action.SUGGEST_COMMAND, wtpClick?.action())
-        assertEquals("/wtp ", (wtpClick?.payload() as? ClickEvent.Payload.Text)?.value())
-        assertTrue(collectHovers(playerLines[3]).joinToString("\n").contains("/przenies"))
-
-        assertTrue(plain.serialize(playerLines[4]).contains("Zakrzywiacz czasoprzestrzeni"))
-        assertTrue(collectHovers(playerLines[4]).joinToString("\n").contains("Szmaragd"))
+        assertTrue(plain.serialize(playerLines[3]).contains("Zakrzywiacz czasoprzestrzeni"))
+        assertTrue(collectHovers(playerLines[3]).joinToString("\n").contains("Szmaragd"))
         assertFalse(playerLines.any { plain.serialize(it).contains("🔒") })
 
         val adminLines = buildHelpLines(yaml, "1.0.0", isAdmin = true)
-        assertEquals(7, adminLines.size)
-        assertTrue(plain.serialize(adminLines[5]).contains("🔒"))
-        assertTrue(plain.serialize(adminLines[5]).contains("/mkwarps give [gracz] [ilość]"))
-        val giveClick = firstClickEvent(adminLines[5])
+        assertEquals(6, adminLines.size)
+        assertTrue(plain.serialize(adminLines[4]).contains("🔒"))
+        assertTrue(plain.serialize(adminLines[4]).contains("/mkwarps give [gracz] [ilość]"))
+        val giveClick = firstClickEvent(adminLines[4])
         assertEquals(ClickEvent.Action.SUGGEST_COMMAND, giveClick?.action())
         assertEquals("/mkwarps give ", (giveClick?.payload() as? ClickEvent.Payload.Text)?.value())
+        assertTrue(collectHovers(adminLines[4]).joinToString("\n").contains("mkwarps.admin"))
+        assertTrue(plain.serialize(adminLines[5]).contains("🔒"))
         assertTrue(collectHovers(adminLines[5]).joinToString("\n").contains("mkwarps.admin"))
-        assertTrue(plain.serialize(adminLines[6]).contains("🔒"))
-        assertTrue(collectHovers(adminLines[6]).joinToString("\n").contains("mkwarps.admin"))
 
         val userYaml = YamlConfiguration().apply { setDefaults(yaml) }
         val fallbackLines = buildHelpLines(userYaml, "1.0.0", isAdmin = false)

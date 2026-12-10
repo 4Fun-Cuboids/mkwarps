@@ -193,11 +193,7 @@ class WarpBlock(private val plugin: MkWarpsPlugin) : Listener {
         if (player.isFlying || player.isGliding || player.isInsideVehicle) return
         if (player.openInventory.type !in IDLE_INVENTORY_TYPES) return
 
-        val loc = player.location
-        val world = loc.world ?: return
-        val pos = standingBlockPos(world.name, loc.x, loc.y, loc.z) ?: return
-        if (plugin.findWarpAt(pos) == null) return
-        if (world.getBlockAt(pos.x, pos.y, pos.z).type != BLOCK_MATERIAL) return
+        if (plugin.warpUnder(player) == null) return
 
         WarpGui(plugin, player).open()
     }
