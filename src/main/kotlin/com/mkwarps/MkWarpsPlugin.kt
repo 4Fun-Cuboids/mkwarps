@@ -313,6 +313,7 @@ internal fun buildHelpLines(
     add(renderTemplate(messages.getString("help-pwarp") ?: "help-pwarp", prefix))
     add(renderTemplate(messages.getString("help-craft-tip") ?: "help-craft-tip", prefix))
     if (isAdmin) {
+        add(renderTemplate(messages.getString("help-list") ?: "help-list", prefix))
         add(renderTemplate(messages.getString("help-give") ?: "help-give", prefix))
         add(renderTemplate(messages.getString("help-admin") ?: "help-admin", prefix))
     }
@@ -587,8 +588,6 @@ class MkWarpsPlugin : JavaPlugin() {
                     val player = ctx.source.sender as? Player
                     if (player == null) {
                         sendMessage(ctx.source.sender, "only-players")
-                    } else if (player.hasPermission("mkwarps.admin")) {
-                        WarpGui(this, player).open()
                     } else {
                         WarpRecipeGui(this, player, returnState = null).open()
                     }
@@ -626,6 +625,19 @@ class MkWarpsPlugin : JavaPlugin() {
                     Commands.literal("help")
                         .requires { it.sender.hasPermission("mkwarps.help") }
                         .executes(::handleHelp),
+                )
+                .then(
+                    Commands.literal("list")
+                        .requires { it.sender.hasPermission("mkwarps.admin") }
+                        .executes { ctx ->
+                            val sender = ctx.source.sender
+                            if (sender is Player) {
+                                WarpGui(this, sender).open()
+                            } else {
+                                sendMessage(sender, "only-players")
+                            }
+                            Command.SINGLE_SUCCESS
+                        },
                 )
                 .then(
                     Commands.literal("give")

@@ -9,8 +9,9 @@ PaperMC 26.3 plugin for player warps (`/pwarp`) created by crafting and placing 
 - `/pwarp` — show the warp block crafting recipe.
 - `/wtp <nazwa>` (`/przenies`, `/ptp`, `/tl`) — admins teleport to a warp from anywhere (5 seconds without moving); other players are told to warp from a warp block instead.
 - `/mkwarps` (`/pwarphelp`, `/pwarp help`) — show interactive plugin help (`mkwarps.help`, `true`).
+- `/mkwarps list` — open the warp list from anywhere (`mkwarps.admin`, `op`).
 - `/mkwarps give [gracz] [ilość]` — give **Zakrzywiacz czasoprzestrzeni** warp blocks (`mkwarps.admin`, `op`).
-- `mkwarps.admin` (`op`) — edit or delete any player's warp, give warp blocks, and open the warp list with `/pwarp` or use `/wtp` from anywhere.
+- `mkwarps.admin` (`op`) — edit or delete any player's warp, give warp blocks, and open the warp list with `/mkwarps list` or use `/wtp` from anywhere.
 
 ## Creating & Editing Warps
 
